@@ -50,6 +50,7 @@ Source: "..\docs\THIRD_PARTY_NOTICES.txt"; DestDir: "{app}\docs"; Flags: ignorev
 Source: "..\LICENSE"; DestDir: "{app}\docs"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\database\001_init.sql"; DestDir: "{app}\database"; Flags: ignoreversion
 Source: "..\database\002_permanent_delete.sql"; DestDir: "{app}\database"; Flags: ignoreversion
+Source: "..\database\003_changes_compaction.sql"; DestDir: "{app}\database"; Flags: ignoreversion
 Source: "..\database\README.md"; DestDir: "{app}\database"; Flags: ignoreversion
 
 [InstallDelete]

@@ -36,9 +36,11 @@ class LocalStore {
       CREATE TABLE IF NOT EXISTS history (
         seq INTEGER PRIMARY KEY AUTOINCREMENT, record_id TEXT NOT NULL,
         operation_id TEXT UNIQUE NOT NULL, packet TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS history_record_seq ON history(record_id, seq);
       CREATE TABLE IF NOT EXISTS reminders (
         id TEXT PRIMARY KEY, record_id TEXT NOT NULL, generation TEXT NOT NULL,
         occurrence TEXT NOT NULL, fire_at INTEGER NOT NULL, handled INTEGER NOT NULL DEFAULT 0);
+      CREATE INDEX IF NOT EXISTS reminders_record ON reminders(record_id);
       CREATE TABLE IF NOT EXISTS purges (
         id TEXT PRIMARY KEY, packet TEXT NOT NULL,
         revision INTEGER NOT NULL DEFAULT 0, pending INTEGER NOT NULL DEFAULT 1);
@@ -207,12 +209,36 @@ class LocalStore {
   void _saveLocal(CipherRecord packet, {required bool recordHistory}) {
     if (isPurged(packet.recordId)) throw const FormatException('这条备忘录已永久删除');
     final old = get(packet.recordId);
-    final base = old?.revision ?? 0;
+    var base = old?.revision ?? 0;
     if (recordHistory && old != null) _history(old.packet);
-    db.execute(
-      'INSERT INTO outbox(operation_id,record_id,base_revision,packet) VALUES (?,?,?,?)',
-      [packet.operationId, packet.recordId, base, jsonEncode(packet.toJson())],
+    // Autosave coalescing: a record keeps at most two queued operations. The
+    // first one may already be in flight (possibly from the background sync
+    // isolate), so it is never rewritten. Newer edits replace the tail instead,
+    // which keeps its base revision, so the local revision does not advance and
+    // still matches the server once the queue drains.
+    final queued = db.select(
+      'SELECT seq, base_revision FROM outbox WHERE record_id=? ORDER BY seq',
+      [packet.recordId],
     );
+    if (queued.length >= 2) {
+      final tail = queued.last;
+      base = (tail['base_revision'] as int);
+      db.execute('UPDATE outbox SET operation_id=?, packet=? WHERE seq=?', [
+        packet.operationId,
+        jsonEncode(packet.toJson()),
+        tail['seq'],
+      ]);
+    } else {
+      db.execute(
+        'INSERT INTO outbox(operation_id,record_id,base_revision,packet) VALUES (?,?,?,?)',
+        [
+          packet.operationId,
+          packet.recordId,
+          base,
+          jsonEncode(packet.toJson()),
+        ],
+      );
+    }
     db.execute(
       'INSERT INTO records(id,packet,revision,server_revision) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET packet=excluded.packet, revision=excluded.revision',
       [

@@ -286,11 +286,70 @@ class AppController extends ChangeNotifier {
       if (corrupted.isNotEmpty) {
         message = '有 ${corrupted.length} 条记录无法认证，已保留原数据并暂不载入，其余备忘录不受影响';
       }
-      unawaited(schedule());
+      unawaited(_scheduleDecoded());
     } catch (_) {
       message = '发现无法认证的密文，已保留原数据，停止载入损坏记录';
     }
     notifyListeners();
+  }
+
+  /// Incremental refresh after a local write. Only the touched rows are read
+  /// and authenticated; the rest of the projection (and the reminder input)
+  /// is reused, so autosave cost no longer grows with the number of memos.
+  /// Sync pulls and unlocks still go through the full [_dataChanged] scan.
+  void _recordsChanged(Iterable<String> ids) {
+    if (!unlocked) return;
+    try {
+      for (final id in ids) {
+        final row = store.get(id);
+        if (row == null) {
+          _decoded.remove(id);
+          corruptedIds.remove(id);
+          continue;
+        }
+        try {
+          final cached = _decoded[id];
+          final entry = cached != null && _matches(cached.packet, row.packet)
+              ? cached
+              : (packet: row.packet, memo: crypto.decrypt(row.packet));
+          if (entry.memo.purged) {
+            store.acceptPurge(row.packet, row.serverRevision);
+            _decoded.remove(id);
+          } else {
+            _decoded[id] = entry;
+          }
+          corruptedIds.remove(id);
+        } catch (_) {
+          _decoded.remove(id);
+          corruptedIds.add(id);
+        }
+      }
+      memos = _decoded.values.map((r) => r.memo).toList();
+      if (corruptedIds.isNotEmpty) {
+        message =
+            '有 ${corruptedIds.length} 条记录无法认证，已保留原数据并暂不载入，其余备忘录不受影响';
+      }
+      unawaited(_scheduleDecoded());
+    } catch (_) {
+      message = '发现无法认证的密文，已保留原数据，停止载入损坏记录';
+    }
+    notifyListeners();
+  }
+
+  Future<void> _scheduleDecoded({bool force = false}) async {
+    if (!unlocked) return;
+    try {
+      await desktop.reconcile(
+        [for (final r in _decoded.values) (memo: r.memo, packet: r.packet)],
+        enabled: notificationsEnabled,
+        showTitles: showTitles,
+        quiet: quiet,
+        force: force,
+      );
+    } catch (_) {
+      desktop.status = '密文认证失败，未修改现有提醒排程';
+      notifyListeners();
+    }
   }
 
   Future<void> schedule({bool force = false}) async {
@@ -437,7 +496,7 @@ class AppController extends ChangeNotifier {
           : (from: copyImagesFrom, to: memo.id, sign: crypto.relinkImage),
     );
     selectedId = memo.id;
-    _dataChanged();
+    _recordsChanged([memo.id]);
     unawaited(sync.sync());
   }
 
@@ -540,7 +599,7 @@ class AppController extends ChangeNotifier {
       checkpoint: true,
     );
     selectedId = id;
-    _dataChanged();
+    _recordsChanged([id]);
     unawaited(sync.sync());
   }
 
@@ -564,7 +623,7 @@ class AppController extends ChangeNotifier {
         copyImages: (from: memo.id, to: archive.id, sign: crypto.relinkImage),
       );
       selectedId = archive.id;
-      _dataChanged();
+      _recordsChanged([archive.id, next.id]);
       unawaited(sync.sync());
       return;
     }
@@ -588,7 +647,7 @@ class AppController extends ChangeNotifier {
     crypto.decrypt(marker);
     store.purgeLocal(marker);
     selectedId = null;
-    _dataChanged();
+    _recordsChanged([current.id]);
     unawaited(sync.sync());
   }
 

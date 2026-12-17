@@ -158,6 +158,40 @@ void main() {
       expect(contents, isNot(contains(value)));
     }
   });
+  test('同一事项的连续自动保存合并为至多两条待发操作，修订号与服务端一致', () {
+    final store = LocalStore(':memory:');
+    addTearDown(store.close);
+    final memo = Memo(title: 'v0');
+    store.saveLocal(crypto.encrypt(memo));
+    for (var i = 1; i <= 5; i++) {
+      store.saveLocal(crypto.encrypt(memo.edit({'body': 'v$i'})));
+    }
+    final ops = store.pending();
+    // The head may already be in flight, so only the tail keeps being replaced.
+    expect(ops.map((o) => o.baseRevision), [0, 1]);
+    expect(crypto.decrypt(ops.last.packet).body, 'v5');
+    expect(store.get(memo.id)!.revision, 2);
+    expect(crypto.decrypt(store.get(memo.id)!.packet).body, 'v5');
+    // Draining the queue in order leaves local and server revisions equal.
+    store.acknowledge(ops.first.packet, 1);
+    // The tail is now the head, so the next edit appends instead of rewriting it.
+    store.saveLocal(crypto.encrypt(memo.edit({'body': 'v6'})));
+    expect(store.pending().map((o) => o.baseRevision), [1, 2]);
+    store.acknowledge(store.pending().first.packet, 2);
+    store.acknowledge(store.pending().first.packet, 3);
+    expect(store.pendingCount, 0);
+    expect(store.get(memo.id)!.revision, 3);
+    expect(store.get(memo.id)!.serverRevision, 3);
+  });
+  test('历史与提醒表按事项建立索引', () {
+    final store = LocalStore(':memory:');
+    addTearDown(store.close);
+    final names = store.db
+        .select("SELECT name FROM sqlite_master WHERE type='index'")
+        .map((r) => r['name'])
+        .toSet();
+    expect(names, containsAll(['history_record_seq', 'reminders_record']));
+  });
   test('SQLite 原子回滚不会推进游标', () {
     final store = LocalStore(':memory:');
     store.setMeta('cursor', '4');

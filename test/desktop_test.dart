@@ -280,4 +280,19 @@ void main() {
     expect(app.desktop.status, isNot(contains('密文认证失败')));
     expect(scheduledItems, isNotEmpty);
   });
+
+  test('本地写入只增量刷新受影响的事项，永久删除后从列表移除', () async {
+    final a = Memo(title: 'A');
+    final b = Memo(title: 'B');
+    await app.save(a);
+    await app.save(b);
+    await app.save(a.edit({'title': 'A2'}));
+    expect(app.memos.map((m) => m.title).toSet(), {'A2', 'B'});
+    expect(app.memos, hasLength(2));
+    await app.delete(app.memos.firstWhere((m) => m.id == b.id));
+    await app.purge(app.memos.firstWhere((m) => m.id == b.id));
+    expect(app.memos.single.title, 'A2');
+    expect(store.isPurged(b.id), true);
+    expect(app.corruptedIds, isEmpty);
+  });
 }
