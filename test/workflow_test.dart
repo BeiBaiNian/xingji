@@ -15,6 +15,7 @@ import 'package:xingji/core/models.dart';
 import 'package:xingji/core/vault_crypto.dart';
 import 'package:xingji/main.dart';
 import 'package:xingji/platform/desktop_service.dart';
+import 'package:xingji/platform/device_services.dart';
 import 'package:xingji/ui/memo_detail.dart';
 import 'package:xingji/ui/memo_editor.dart';
 import 'package:xingji/ui/memo_options.dart';
@@ -911,6 +912,41 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(MemoDetail), findsOneWidget);
     expect(find.text('工作'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await unmount(tester);
+  });
+
+  testWidgets('恢复码复制调用敏感剪贴板通道、提示用户并在 60 秒后自动清理', (tester) async {
+    String? copiedSecret;
+    String? clearedSecret;
+    final targetChannel =
+        DeviceServices.mobile ? DeviceServices.channel : DesktopService.channel;
+    messenger.setMockMethodCallHandler(targetChannel, (call) async {
+      if (call.method == 'copySensitive') {
+        copiedSecret = (call.arguments as Map)['text'] as String?;
+      } else if (call.method == 'clearClipboardIfMatches') {
+        clearedSecret = (call.arguments as Map)['text'] as String?;
+      } else if (call.method == 'initialize') {
+        return {'allowed': true, 'hotkey': true, 'activation': ''};
+      }
+      return null;
+    });
+    addTearDown(DeviceServices.cancelSensitiveClipboardTimer);
+
+    app.recoveryCode = 'XJ1.synthetic-recovery-token';
+    await mount(tester);
+    await tester.tap(find.byKey(const Key('copy-recovery-code')));
+    await tester.pump();
+    expect(copiedSecret, 'XJ1.synthetic-recovery-token');
+    expect(clearedSecret, isNull);
+    expect(find.textContaining('60 秒后自动从剪贴板清除'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 60));
+    expect(clearedSecret, 'XJ1.synthetic-recovery-token');
+
+    app.recoveryCode = null;
+    app.navigate('all');
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     await unmount(tester);
   });

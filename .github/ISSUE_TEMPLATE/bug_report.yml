@@ -1,0 +1,49 @@
+name: 问题反馈（Bug Report）
+description: 报告程序闪退、编辑异常、同步报错或界面显示问题（勿填真实密码或私密正文）
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！**请勿在表单中粘贴你的主密码、恢复码、数据库密码或真实的私人备忘录内容。** 安全漏洞请改走 Security 页面私密报告。
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 运行平台
+      options:
+        - Windows 11 x64
+        - Android
+        - Windows 与 Android 双端
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 星记版本与系统环境
+      description: 例如：星记 0.5.1（构建号 9）/ Windows 11 23H2，或 Android 14（Redmi K60）+ PostgreSQL 16
+      placeholder: "0.5.1"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 请按顺序列出触发问题的操作步骤
+      placeholder: |
+        1. 打开……
+        2. 点击……
+        3. 出现……
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期行为与实际结果
+      description: 原本应该发生什么？实际看到了什么错误提示或现象？
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 补充信息或脱敏诊断（可选）
+      description: 同步状态栏提示文字、截图或错误代码（注意遮挡个人服务器公网 IP 与隐私信息）

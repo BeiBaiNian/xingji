@@ -9,6 +9,7 @@ import 'package:xingji/core/local_store.dart';
 import 'package:xingji/core/models.dart';
 import 'package:xingji/core/vault_crypto.dart';
 import 'package:xingji/platform/desktop_service.dart';
+import 'package:xingji/platform/device_services.dart';
 import 'package:xingji/ui/theme.dart';
 
 void main() {
@@ -294,5 +295,95 @@ void main() {
     expect(app.memos.single.title, 'A2');
     expect(store.isPurged(b.id), true);
     expect(app.corruptedIds, isEmpty);
+  });
+
+  test('恢复码可接入已有远程资料库并重设主密码，错误恢复码不写入本地', () async {
+    final origin = await VaultCrypto.initialize();
+    final created = await origin.create('original-remote-passphrase');
+    final sample = origin.encrypt(Memo(title: '来自远程的密文'));
+    origin.lock();
+
+    final joinStore = LocalStore(':memory:');
+    final joinCrypto = await VaultCrypto.initialize();
+    final joinApp = AppController(joinStore, joinCrypto, 'isolated-join-test');
+    addTearDown(() async {
+      DeviceServices.cancelSensitiveClipboardTimer();
+      await joinApp.lock();
+      joinApp.dispose();
+      joinStore.close();
+    });
+    await joinApp.initialize();
+    const offlineConfig = ConnectionConfig(remember: false);
+    final remote = {'envelope': created.envelope, 'envelope_revision': 4};
+
+    await expectLater(
+      joinApp.join(
+        offlineConfig,
+        remote,
+        'XJ1.invalid-recovery-code',
+        false,
+        recovery: true,
+      ),
+      throwsA(
+        isA<FormatException>().having(
+          (e) => e.message,
+          'message',
+          contains('恢复码不正确'),
+        ),
+      ),
+    );
+    expect(joinApp.exists, false);
+    expect(joinApp.unlocked, false);
+
+    await joinApp.join(
+      offlineConfig,
+      remote,
+      created.recoveryCode,
+      false,
+      recovery: true,
+    );
+    expect(joinApp.unlocked, true);
+    expect(joinStore.envelopeRevision, 4);
+    expect(joinApp.message, contains('已用恢复码接入资料库'));
+    expect(joinCrypto.decrypt(sample).title, '来自远程的密文');
+
+    await joinApp.changePassword('reset-after-recovery-join');
+    final verifier = await VaultCrypto.initialize();
+    await verifier.unlock(joinStore.envelope!, 'reset-after-recovery-join');
+    expect(verifier.decrypt(sample).title, '来自远程的密文');
+    verifier.lock();
+  });
+
+  test('敏感剪贴板到期仅在内容未变时清理，不误删用户后续复制内容', () async {
+    messenger.setMockMethodCallHandler(DesktopService.channel, null);
+    String? systemClipboard;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        systemClipboard = (call.arguments as Map)['text'] as String?;
+      } else if (call.method == 'Clipboard.getData') {
+        return {'text': systemClipboard};
+      }
+      return null;
+    });
+    addTearDown(() {
+      DeviceServices.cancelSensitiveClipboardTimer();
+      messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+    });
+
+    await DeviceServices.copySensitive(
+      'XJ1.secret-one',
+      clearAfter: const Duration(milliseconds: 40),
+    );
+    expect(systemClipboard, 'XJ1.secret-one');
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(systemClipboard, '');
+
+    await DeviceServices.copySensitive(
+      'XJ1.secret-two',
+      clearAfter: const Duration(milliseconds: 40),
+    );
+    systemClipboard = '用户刚复制的普通链接';
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(systemClipboard, '用户刚复制的普通链接');
   });
 }

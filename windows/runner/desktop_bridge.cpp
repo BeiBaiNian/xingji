@@ -15,6 +15,8 @@
 #include <filesystem>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
+#include <cwchar>
 #include <set>
 #include <stdexcept>
 #include <sddl.h>
@@ -109,6 +111,64 @@ EncodableValue ReadClipboardImage(HWND window) {
   }
   if (found_format) throw std::runtime_error("无法读取剪贴板图片，请重新复制后再试");
   return EncodableValue();
+}
+
+void SetClipboardDword(UINT format, DWORD value) {
+  if (!format) return;
+  HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, sizeof(DWORD));
+  if (!memory) return;
+  auto* ptr = static_cast<DWORD*>(GlobalLock(memory));
+  if (!ptr) {
+    GlobalFree(memory);
+    return;
+  }
+  *ptr = value;
+  GlobalUnlock(memory);
+  if (!SetClipboardData(format, memory)) GlobalFree(memory);
+}
+
+void WriteSensitiveClipboard(HWND window, const std::string& utf8) {
+  const auto wide = winrt::to_hstring(utf8);
+  if (!OpenClipboard(window)) throw std::runtime_error("剪贴板正在使用，请重试");
+  struct ClipboardGuard { ~ClipboardGuard() { CloseClipboard(); } } guard;
+  if (!EmptyClipboard()) throw std::runtime_error("无法写入剪贴板，请重试");
+  const SIZE_T bytes = (static_cast<SIZE_T>(wide.size()) + 1) * sizeof(wchar_t);
+  HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
+  if (!memory) throw std::runtime_error("剪贴板内存不足");
+  auto* target = static_cast<wchar_t*>(GlobalLock(memory));
+  if (!target) {
+    GlobalFree(memory);
+    throw std::runtime_error("无法锁定剪贴板内存");
+  }
+  std::memcpy(target, wide.c_str(), bytes);
+  GlobalUnlock(memory);
+  if (!SetClipboardData(CF_UNICODETEXT, memory)) {
+    GlobalFree(memory);
+    throw std::runtime_error("无法写入剪贴板，请重试");
+  }
+  // Exclude sensitive credentials from Windows Clipboard History and Cloud Sync.
+  SetClipboardDword(
+    RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing"), 1);
+  SetClipboardDword(RegisterClipboardFormatW(L"CanIncludeInClipboardHistory"), 0);
+  SetClipboardDword(RegisterClipboardFormatW(L"CanUploadToCloudClipboard"), 0);
+}
+
+void ClearClipboardIfMatches(HWND window, const std::string& utf8) {
+  if (utf8.empty() || !IsClipboardFormatAvailable(CF_UNICODETEXT)) return;
+  const auto expected = winrt::to_hstring(utf8);
+  if (!OpenClipboard(window)) return;
+  struct ClipboardGuard { ~ClipboardGuard() { CloseClipboard(); } } guard;
+  HGLOBAL handle = GetClipboardData(CF_UNICODETEXT);
+  if (!handle) return;
+  const SIZE_T max_chars = GlobalSize(handle) / sizeof(wchar_t);
+  if (max_chars <= static_cast<SIZE_T>(expected.size())) return;
+  const auto* text = static_cast<const wchar_t*>(GlobalLock(handle));
+  if (!text) return;
+  const SIZE_T actual_len = wcsnlen_s(text, max_chars);
+  const bool matches = actual_len == static_cast<SIZE_T>(expected.size()) &&
+      std::wmemcmp(text, expected.c_str(), actual_len) == 0;
+  GlobalUnlock(handle);
+  if (matches) EmptyClipboard();
 }
 }
 
@@ -232,6 +292,16 @@ DesktopBridge::DesktopBridge(HWND window, flutter::BinaryMessenger* messenger,
         } catch (const std::runtime_error& e) {
           result->Error("clipboard_image", e.what());
         }
+      } else if (method == "copySensitive") {
+        try {
+          WriteSensitiveClipboard(window_, args ? String(*args, "text") : "");
+          result->Success();
+        } catch (const std::runtime_error& e) {
+          result->Error("clipboard", e.what());
+        }
+      } else if (method == "clearClipboardIfMatches") {
+        ClearClipboardIfMatches(window_, args ? String(*args, "text") : "");
+        result->Success();
       } else if (method == "replaceSchedules") {
         auto notifier = ToastNotificationManager::CreateToastNotifier(kAppId);
         const auto& items = std::get<EncodableList>(args->at(EncodableValue("items")));

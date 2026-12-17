@@ -2,6 +2,8 @@ package app.xingji.memo
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.ContentResolver
 import android.content.Context
@@ -11,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
 import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -95,6 +98,35 @@ class DeviceBridge(
                                 (clip?.description?.hasMimeType("image/*") == true ||
                                     context.contentResolver.getType(it)?.startsWith("image/") == true) }
                         if (uri == null) result.success(null) else readImage(uri, result)
+                    }
+                    "copySensitive" -> {
+                        val text = call.argument<String>("text") ?: ""
+                        val clipboard = context.getSystemService(ClipboardManager::class.java)
+                        val clip = ClipData.newPlainText("XingJi", text)
+                        clip.description.extras = PersistableBundle().apply {
+                            val key = if (Build.VERSION.SDK_INT >= 33) {
+                                ClipDescription.EXTRA_IS_SENSITIVE
+                            } else {
+                                "android.content.extra.IS_SENSITIVE"
+                            }
+                            putBoolean(key, true)
+                        }
+                        clipboard.setPrimaryClip(clip)
+                        result.success(null)
+                    }
+                    "clearClipboardIfMatches" -> {
+                        val expected = call.argument<String>("text") ?: ""
+                        val clipboard = context.getSystemService(ClipboardManager::class.java)
+                        val current = clipboard.primaryClip?.takeIf { it.itemCount > 0 }
+                            ?.getItemAt(0)?.text?.toString()
+                        if (expected.isNotEmpty() && current == expected) {
+                            if (Build.VERSION.SDK_INT >= 28) {
+                                clipboard.clearPrimaryClip()
+                            } else {
+                                clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
+                            }
+                        }
+                        result.success(null)
                     }
                     "pickFile", "saveBackup" -> {
                         if (activity == null || pendingFile != null) throw IllegalStateException("文件选择器不可用")

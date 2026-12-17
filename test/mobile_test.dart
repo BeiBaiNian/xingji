@@ -425,6 +425,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('系统提醒'));
     await tester.pumpAndSettle();
+    expect(find.byKey(const Key('system-clock-test')), findsNothing);
+    final advanced = find.byKey(const Key('advanced-clock-test'));
+    await tester.scrollUntilVisible(advanced, 300);
+    await tester.pumpAndSettle();
+    await tester.tap(advanced);
+    await tester.pumpAndSettle();
     final scenario = find.byKey(const Key('clock-scenario-screen_off'));
     await tester.ensureVisible(scenario);
     await tester.tap(scenario);
@@ -470,6 +476,11 @@ void main() {
     await tester.tap(find.text('数据库与同步'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('系统提醒'));
+    await tester.pumpAndSettle();
+    final advanced = find.byKey(const Key('advanced-clock-test'));
+    await tester.scrollUntilVisible(advanced, 300);
+    await tester.pumpAndSettle();
+    await tester.tap(advanced);
     await tester.pumpAndSettle();
     for (final entry in {
       'clock_handler_missing': '没有找到支持倒计时',

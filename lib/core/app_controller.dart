@@ -733,7 +733,10 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> configure(ConnectionConfig? config) async {
+  Future<void> configure(
+    ConnectionConfig? config, {
+    bool autoStart = true,
+  }) async {
     if (config != null && config.remember) {
       final raw = Uint8List.fromList(utf8.encode(jsonEncode(config.toJson())));
       try {
@@ -747,7 +750,7 @@ class AppController extends ChangeNotifier {
     } else {
       store.removeMeta('connection');
     }
-    await sync.configure(config);
+    await sync.configure(config, autoStart: autoStart);
     await updateBackground();
   }
 
@@ -755,14 +758,17 @@ class AppController extends ChangeNotifier {
     ConnectionConfig config,
     Json remote,
     String secret,
-    bool trust,
-  ) async {
+    bool trust, {
+    bool recovery = false,
+  }) async {
     if (exists) throw const FormatException('当前设备已有资料库');
     final envelope = Map<String, dynamic>.from(remote['envelope'] as Map);
     try {
-      await crypto.unlock(envelope, secret);
+      await crypto.unlock(envelope, secret, recovery: recovery);
     } catch (_) {
-      throw const FormatException('主密码不正确，无法解锁服务器上的资料库');
+      throw FormatException(
+        '${recovery ? '恢复码' : '主密码'}不正确，无法解锁服务器上的资料库',
+      );
     }
     store.transaction(() {
       store.setMeta('envelope', jsonEncode(envelope));
@@ -773,8 +779,13 @@ class AppController extends ChangeNotifier {
     });
     _verifiedSecret();
     await setTrust(trust);
-    await configure(config);
+    // _afterUnlock starts sync once the vault and background state are ready.
+    await configure(config, autoStart: false);
     await _afterUnlock();
+    if (recovery) {
+      message = '已用恢复码接入资料库，可在“设置 → 安全与备份”中重设主密码。';
+      notifyListeners();
+    }
   }
 
   Future<void> changePassword(String password) async {

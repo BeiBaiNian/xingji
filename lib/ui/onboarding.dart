@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../core/app_controller.dart';
 import '../core/models.dart';
@@ -138,8 +137,19 @@ class _VaultGateState extends State<VaultGate> {
       Align(
         alignment: Alignment.centerRight,
         child: TextButton.icon(
-          onPressed: () =>
-              Clipboard.setData(ClipboardData(text: app.recoveryCode!)),
+          key: const Key('copy-recovery-code'),
+          onPressed: () async {
+            final code = app.recoveryCode;
+            if (code == null) return;
+            await DeviceServices.copySensitive(code);
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('已复制恢复码（60 秒后自动从剪贴板清除），请尽快离线保存'),
+                ),
+              );
+            }
+          },
           icon: Icon(Icons.copy, size: 15),
           label: Text('复制恢复码'),
         ),
@@ -349,12 +359,15 @@ class _VaultGateState extends State<VaultGate> {
                           );
                         }
                         if (remote == null || !mounted) return;
-                        final value = await secretDialog(
-                          context,
-                          allowRecovery: false,
-                        );
+                        final value = await secretDialog(context);
                         if (value == null) return;
-                        await app.join(config, remote, value.secret, trust);
+                        await app.join(
+                          config,
+                          remote,
+                          value.secret,
+                          trust,
+                          recovery: value.recovery,
+                        );
                       }),
                 icon: Icon(Icons.cloud_outlined, size: 16),
                 label: Text('连接已有资料库', style: TextStyle(fontSize: 12)),

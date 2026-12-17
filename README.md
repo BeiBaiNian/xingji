@@ -1,6 +1,6 @@
 ---
 date: "2026-11-17"
-updated: "2026-11-23"
+updated: "2026-12-17"
 ---
 
 # 星记 XingJi
@@ -32,7 +32,7 @@ Windows 任选一种下载。可以直接运行安装器，也可以将 ZIP 解�
 - 业务内容以 XChaCha20-Poly1305 加密后写入本机 SQLite，主密码通过 Argon2id 包装资料库密钥。
 - 设备密钥由 Windows DPAPI 或 Android Keystore 保护；数据库口令同样保存在受保护的数据块中，不写明文。
 - 单机记录可离线使用。测试连接、接入已有资料库或同步时，应用会连接你填写的 PostgreSQL 主机。启用后台同步后，也可由系统调度连接。
-- 同步时标题和正文等业务字段以密文传输。服务端还保存数据库角色、资料库和设备标识、同步游标、写入时间等元数据。
+- 同步时标题和正文等业务字段以密文传输。服务端还保存数据库角色、资料库和设备标识、同步游标、写入时间等元数据。完整保护边界与漏洞上报流程见[安全策略](SECURITY.md)。
 
 ## 从源码构建
 
@@ -67,7 +67,7 @@ flutter test --no-pub --concurrency=1
 
 ## 参与开发
 
-提 issue 或 PR 前请先运行 `flutter analyze --no-pub` 与 `flutter test --no-pub --concurrency=1`。改动同步协议或数据库结构时，请同时更新 [database/](database/README.md) 与[开发交接](docs/AGENT_HANDOFF.md)中的兼容性说明。发布流程见[发布说明](docs/RELEASING.md)。
+提 issue 或 PR 前请先阅读[贡献指南](CONTRIBUTING.md)，并运行 `flutter analyze --no-pub` 与 `flutter test --no-pub --concurrency=1`（或跨平台入口 `dart run tool/check.dart`）。改动同步协议或数据库结构时，请同时更新 [database/](database/README.md) 与[开发交接](docs/AGENT_HANDOFF.md)中的兼容性说明。安全问题请按[安全策略](SECURITY.md)私密提交。发布流程见[发布说明](docs/RELEASING.md)。
 
 ## 许可
 

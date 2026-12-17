@@ -253,8 +253,6 @@ class _MobileSettingsState extends State<MobileSettings> {
                 ],
               ], expanded: true),
               section('系统提醒', Icons.notifications_outlined, [
-                SystemClockTestPanel(desktop: app.desktop),
-                const Divider(height: 32),
                 const Align(
                   alignment: Alignment.centerLeft,
                   child: Text('备忘录到期提醒'),
@@ -291,7 +289,9 @@ class _MobileSettingsState extends State<MobileSettings> {
                     ),
                   ],
                   if (!app.desktop.clockAvailable)
-                    text('尚未找到支持倒计时的时钟，请先确认手机时钟已启用，再试上方 10 秒测试。'),
+                    text(
+                      '尚未找到支持倒计时的时钟，请先确认手机时钟已启用，再试下方「高级排障与机型测试」中的 10 秒测试。',
+                    ),
                   OutlinedButton.icon(
                     onPressed: () =>
                         action(app.desktop.screenOnNotificationSettings),
@@ -319,7 +319,7 @@ class _MobileSettingsState extends State<MobileSettings> {
                     ],
                   ),
                   text(
-                    '此测试与真实事项使用相同的系统排程和后台时钟调用。点击后可切换其他应用或锁屏等待，不会新增备忘录。上方 10 秒测试只验证前台交接。',
+                    '此测试与真实事项使用相同的系统排程和后台时钟调用。点击后可切换其他应用或锁屏等待，不会新增备忘录。10 秒系统时钟测试只验证前台交接。',
                   ),
                   text('到点前改期、完成、删除或关闭本机提醒会撤销排程；已经交给时钟的那轮倒计时或铃声，请在时钟中关闭。'),
                   if (testStatus.isNotEmpty) ...[
@@ -411,6 +411,26 @@ class _MobileSettingsState extends State<MobileSettings> {
                       child: const Text('刷新提醒状态'),
                     ),
                   ],
+                ),
+                const Divider(height: 24),
+                ExpansionTile(
+                  key: const Key('advanced-clock-test'),
+                  tilePadding: EdgeInsets.zero,
+                  childrenPadding: const EdgeInsets.only(top: 4, bottom: 8),
+                  initiallyExpanded:
+                      app.desktop.systemClockTest['status'] != null,
+                  title: const Text(
+                    '高级排障与机型测试',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text(
+                    '10 秒系统时钟交接测试与最近 10 条诊断',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: colorsOf(context).muted,
+                    ),
+                  ),
+                  children: [SystemClockTestPanel(desktop: app.desktop)],
                 ),
               ]),
               section('安全与备份', Icons.shield_outlined, [

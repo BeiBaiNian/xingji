@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 私密报告安全漏洞（Security Advisory）
+    url: https://github.com/BeiBaiNian/xingji/security/advisories/new
+    about: 涉及加密、密钥保护、权限绕过或数据泄露的安全问题，请通过此处私密提交，勿发公开 Issue。
+  - name: 阅读使用与部署文档
+    url: https://github.com/BeiBaiNian/xingji/blob/main/docs/USER_GUIDE.md
+    about: 查看安装升级、恢复码、双端 PostgreSQL 同步与 Android 闹铃权限设置说明。

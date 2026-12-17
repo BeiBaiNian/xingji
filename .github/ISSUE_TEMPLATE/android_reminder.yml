@@ -1,0 +1,35 @@
+name: Android 提醒与闹铃兼容性反馈
+description: 报告特定手机品牌/系统版本下的通知、息屏系统时钟交接或后台提醒问题
+labels: ["android", "reminders"]
+body:
+  - type: input
+    id: device
+    attributes:
+      label: 手机型号与系统版本
+      placeholder: "例如：Redmi K60 · HyperOS 1.0 (Android 14) · 星记 0.5.1+16"
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: 测试或使用的提醒类型
+      options:
+        - 单条事项开启「闹铃提醒」
+        - 全局开启「息屏时系统时钟响铃」（亮屏通知 / 息屏时钟）
+        - 仅普通本机提醒
+        - 设置页「30 秒后事项测试」或「10 秒系统时钟测试」
+    validations:
+      required: true
+  - type: input
+    id: state
+    attributes:
+      label: 到点时的手机状态与权限
+      description: 触发时处于亮屏前台、其他应用、已划走后台还是息屏锁屏？是否已授权“允许后台调用时钟”与“准时提醒”？
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 提醒诊断摘要（不含事项标题与正文）
+      description: 可在「设置 → 系统提醒 → 高级排障与机型测试」点击「复制最近 10 条诊断」粘贴到下方
+      render: json
