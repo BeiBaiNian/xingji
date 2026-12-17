@@ -242,7 +242,42 @@ void main() {
       memo.id,
     ]);
     app.sync.onChanged();
-    expect(app.memos.single.title, memo.title);
+    // The forged row is never served from the cache, and is left untouched.
+    expect(app.memos, isEmpty);
+    expect(app.corruptedIds, {memo.id});
+    expect(store.get(memo.id), isNotNull);
     expect(app.message, contains('无法认证'));
+  });
+
+  test('单条密文损坏只隔离该记录，其余事项与提醒照常加载', () async {
+    final good1 = Memo(title: '正常一');
+    final bad = Memo(title: '将被篡改');
+    final good2 = Memo(
+      title: '正常二',
+      dueAt: DateTime.now().add(const Duration(days: 2)),
+    );
+    for (final m in [good1, bad, good2]) {
+      await app.save(m);
+    }
+    final packet = store.get(bad.id)!.packet;
+    final bytes = base64Decode(packet.payload)..[0] ^= 1;
+    final forged = {...packet.toJson(), 'payload': base64Encode(bytes)};
+    final forgedJson = jsonEncode(forged);
+    store.db.execute('UPDATE records SET packet=? WHERE id=?', [
+      forgedJson,
+      bad.id,
+    ]);
+    app.sync.onChanged();
+    expect(app.memos.map((m) => m.title).toSet(), {'正常一', '正常二'});
+    expect(app.corruptedIds, {bad.id});
+    expect(app.message, contains('1 条记录无法认证'));
+    // Raw ciphertext is preserved so it can still be inspected or restored.
+    expect(
+      store.db.select('SELECT packet FROM records WHERE id=?', [bad.id]).single['packet'],
+      forgedJson,
+    );
+    await app.schedule(force: true);
+    expect(app.desktop.status, isNot(contains('密文认证失败')));
+    expect(scheduledItems, isNotEmpty);
   });
 }

@@ -11,6 +11,23 @@ import '../core/vault_crypto.dart';
 import 'desktop_service.dart';
 import 'device_services.dart';
 
+/// Records that fail authentication are skipped so one damaged row cannot
+/// stop reminders for every healthy memo.
+List<({Memo memo, CipherRecord packet})> _authenticated(
+  LocalStore store,
+  VaultCrypto crypto,
+) {
+  final items = <({Memo memo, CipherRecord packet})>[];
+  for (final record in store.all()) {
+    try {
+      items.add((memo: crypto.decrypt(record.packet), packet: record.packet));
+    } catch (_) {
+      continue;
+    }
+  }
+  return items;
+}
+
 /// A short-lived Android JobScheduler engine. No widgets, plaintext logs or
 /// persistent service; manual lock and forgotten credentials disable it.
 Future<void> runBackgroundSync() async {
@@ -57,10 +74,7 @@ Future<void> runBackgroundSync() async {
     final reminders = DesktopService(store, () {});
     await reminders.initialize();
     await reminders.reconcile(
-      [
-        for (final record in store.all())
-          (memo: crypto.decrypt(record.packet), packet: record.packet),
-      ],
+      _authenticated(store, crypto),
       enabled: store.getMeta('notifications') != 'false',
       showTitles: store.getMeta('show_titles') == 'true',
       quiet: store.getMeta('quiet') == 'true',

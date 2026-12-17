@@ -21,11 +21,13 @@ class DesktopBridge {
   void Emit(const std::string& event);
   void Show();
   void RegisterShell();
+  bool AddTrayIcon();
   void SetStartup(bool enabled);
   HWND window_;
   bool quit_ = false;
   bool ready_ = false;
   bool tray_added_ = false;
+  int tray_retries_ = 0;
   bool hotkey_registered_ = false;
   bool clipboard_listening_ = false;
   std::string initial_activation_;

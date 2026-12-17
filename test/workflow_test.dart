@@ -291,6 +291,40 @@ void main() {
     }),
   );
 
+  testWidgets('编辑中被外部修改只产生一份本地编辑副本，保存中继续输入也不再分叉', (tester) async {
+    await mount(tester);
+    await tester.tap(find.byKey(const Key('new-memo')));
+    await tester.pumpAndSettle();
+    final id = app.selectedId!;
+    final body = find.byKey(const Key('memo-body'));
+    await tester.enterText(body, '本地第一段');
+    // Another device's edit lands while the editor still holds unsaved text.
+    final current = app.memos.firstWhere((m) => m.id == id);
+    await app.save(current.edit({'body': '另一台设备的内容'}));
+    var injected = false;
+    void typeDuringSave() {
+      if (injected || !app.memos.any((m) => m.conflictOf == id)) return;
+      injected = true;
+      // The user keeps typing while the fork is being saved.
+      final field = tester.widget<TextField>(body);
+      field.controller!.text = '本地第二段';
+      field.onChanged!('本地第二段');
+    }
+
+    app.addListener(typeDuringSave);
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pumpAndSettle();
+    app.removeListener(typeDuringSave);
+    expect(injected, isTrue);
+    final copies = app.memos.where((m) => m.conflictOf == id).toList();
+    expect(copies, hasLength(1));
+    expect(copies.single.body, '本地第二段');
+    expect(copies.single.title, contains('（本地编辑副本）'));
+    expect(app.memos.firstWhere((m) => m.id == id).body, '另一台设备的内容');
+    expect(tester.takeException(), isNull);
+    await unmount(tester);
+  });
+
   testWidgets('Windows 标题与正文按格式分流，搜索和详情保留默认粘贴', (tester) async {
     var imageReads = 0;
     var text = '标题粘贴';

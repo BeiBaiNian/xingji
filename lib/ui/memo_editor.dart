@@ -134,6 +134,17 @@ class _MemoEditorState extends State<MemoEditor> {
       if (mounted) {
         setState(() {
           baseline = app.store.get(memo.id)?.packet.operationId;
+          if (memo.id != draft.id) {
+            // The edit was forked into a local copy. Follow the copy right away,
+            // even if the user typed during the save, so later autosaves update
+            // this one copy instead of forking again from the original.
+            final shown = title.text.trim().isEmpty
+                ? '未命名备忘录'
+                : title.text.trim();
+            draft = draft.edit({'id': memo.id, 'conflict_of': memo.conflictOf});
+            // Show the copy's title unless the user already changed it.
+            if (memo.title == '$shown（本地编辑副本）') title.text = memo.title;
+          }
           if (revision == savedRevision) {
             draft = memo;
             dirty = false;

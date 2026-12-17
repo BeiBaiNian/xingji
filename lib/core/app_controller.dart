@@ -246,23 +246,33 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Records whose ciphertext failed authentication. Their stored rows are
+  /// never modified; they are only left out of the visible list and reminders.
+  Set<String> corruptedIds = {};
+
   void _dataChanged() {
     if (!unlocked) return;
     try {
-      // Decode the entire set before replacing the current view.
+      // Decode the entire set before replacing the current view. One damaged
+      // record is isolated instead of hiding every healthy memo.
       final rows = store.all();
       final next = <String, ({CipherRecord packet, Memo memo})>{};
+      final corrupted = <String>{};
       for (final row in rows) {
-        final cached = _decoded[row.packet.recordId];
-        next[row.packet.recordId] =
-            cached != null && _matches(cached.packet, row.packet)
-            ? cached
-            : (packet: row.packet, memo: crypto.decrypt(row.packet));
+        final id = row.packet.recordId;
+        try {
+          final cached = _decoded[id];
+          next[id] = cached != null && _matches(cached.packet, row.packet)
+              ? cached
+              : (packet: row.packet, memo: crypto.decrypt(row.packet));
+        } catch (_) {
+          corrupted.add(id);
+        }
       }
       // Older clients may have stored an authenticated purge marker as an
-      // ordinary deleted row. Upgrade that row only after every row authenticates.
+      // ordinary deleted row. Upgrade only rows that authenticated.
       for (final row in rows) {
-        if (next[row.packet.recordId]!.memo.purged) {
+        if (next[row.packet.recordId]?.memo.purged == true) {
           store.acceptPurge(row.packet, row.serverRevision);
           next.remove(row.packet.recordId);
         }
@@ -272,6 +282,10 @@ class AppController extends ChangeNotifier {
         ..clear()
         ..addAll(next);
       memos = loaded;
+      corruptedIds = corrupted;
+      if (corrupted.isNotEmpty) {
+        message = '有 ${corrupted.length} 条记录无法认证，已保留原数据并暂不载入，其余备忘录不受影响';
+      }
       unawaited(schedule());
     } catch (_) {
       message = '发现无法认证的密文，已保留原数据，停止载入损坏记录';
@@ -282,19 +296,20 @@ class AppController extends ChangeNotifier {
   Future<void> schedule({bool force = false}) async {
     if (!unlocked) return;
     try {
-      final items = store
-          .all()
-          .map(
-            (r) => (
-              memo:
-                  _decoded[r.packet.recordId] != null &&
-                      _matches(_decoded[r.packet.recordId]!.packet, r.packet)
-                  ? _decoded[r.packet.recordId]!.memo
-                  : crypto.decrypt(r.packet),
-              packet: r.packet,
-            ),
-          )
-          .toList();
+      final items = <({Memo memo, CipherRecord packet})>[];
+      for (final r in store.all()) {
+        final cached = _decoded[r.packet.recordId];
+        try {
+          items.add((
+            memo: cached != null && _matches(cached.packet, r.packet)
+                ? cached.memo
+                : crypto.decrypt(r.packet),
+            packet: r.packet,
+          ));
+        } catch (_) {
+          // A damaged record must not block reminders for healthy memos.
+        }
+      }
       await desktop.reconcile(
         items,
         enabled: notificationsEnabled,

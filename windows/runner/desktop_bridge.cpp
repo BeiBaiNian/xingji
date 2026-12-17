@@ -30,6 +30,8 @@ constexpr wchar_t kAppId[] = L"XingJi.Desktop";
 constexpr wchar_t kToastClsid[] = L"{8D25B1F7-B60D-4633-8F3C-43EAEF890BD1}";
 constexpr UINT kTray = WM_APP + 71;
 constexpr int kHotkey = 71;
+constexpr UINT_PTR kTrayRetry = 72;
+constexpr int kTrayRetryLimit = 20;
 std::wstring instance_property;
 HANDLE instance_mutex = nullptr;
 std::wstring Executable() {
@@ -215,6 +217,8 @@ DesktopBridge::DesktopBridge(HWND window, flutter::BinaryMessenger* messenger,
         response[EncodableValue("activation")] = EncodableValue(initial_activation_);
         hotkey_registered_ = hotkey_registered_ || RegisterHotKey(window_, kHotkey, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, 'N') != 0;
         response[EncodableValue("hotkey")] = EncodableValue(hotkey_registered_);
+        // The tray icon can be added later when Explorer is not ready at login.
+        response[EncodableValue("tray")] = EncodableValue(tray_added_);
         result->Success(EncodableValue(response));
       } else if (method == "clipboardImageStatus") {
         if (!clipboard_listening_) clipboard_listening_ = AddClipboardFormatListener(window_) != FALSE;
@@ -354,15 +358,27 @@ void DesktopBridge::RegisterShell() {
   winrt::check_hresult(link.as<IPersistFile>()->Save(shortcut.c_str(), TRUE));
   }
   diagnostic_stage_ = "trayIcon";
+  // At login (--background) Explorer's taskbar may not exist yet. A missing
+  // tray icon must not fail the whole shell registration, so retry in the
+  // background and again on TaskbarCreated.
+  tray_retries_ = 0;
+  if (!AddTrayIcon()) SetTimer(window_, kTrayRetry, 3000, nullptr);
+  WTSRegisterSessionNotification(window_, NOTIFY_FOR_THIS_SESSION);
+}
+
+bool DesktopBridge::AddTrayIcon() {
   NOTIFYICONDATAW icon{};
   icon.cbSize = sizeof(icon); icon.hWnd = window_; icon.uID = 1;
   icon.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
   icon.uCallbackMessage = kTray;
   icon.hIcon = LoadIcon(GetModuleHandle(nullptr), MAKEINTRESOURCE(IDI_APP_ICON));
   wcscpy_s(icon.szTip, L"星记 · 私人加密备忘录");
-  if (!Shell_NotifyIconW(tray_added_ ? NIM_MODIFY : NIM_ADD, &icon)) winrt::throw_last_error();
+  if (!Shell_NotifyIconW(tray_added_ ? NIM_MODIFY : NIM_ADD, &icon)) {
+    tray_added_ = false;
+    return false;
+  }
   tray_added_ = true;
-  WTSRegisterSessionNotification(window_, NOTIFY_FOR_THIS_SESSION);
+  return true;
 }
 
 void DesktopBridge::SetStartup(bool enabled) {
@@ -381,6 +397,12 @@ void DesktopBridge::Emit(const std::string& event) { channel_->InvokeMethod("eve
 void DesktopBridge::Show() { ShowWindow(window_, SW_RESTORE); SetForegroundWindow(window_); }
 
 std::optional<LRESULT> DesktopBridge::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
+  if (message == WM_TIMER && wparam == kTrayRetry) {
+    if (AddTrayIcon() || ++tray_retries_ >= kTrayRetryLimit) {
+      KillTimer(window_, kTrayRetry);
+    }
+    return 0;
+  }
   if (message == WM_CLIPBOARDUPDATE && clipboard_listening_) {
     channel_->InvokeMethod("clipboardImageChanged", std::make_unique<EncodableValue>(ClipboardHasImage()));
     return 0;
@@ -425,6 +447,7 @@ std::optional<LRESULT> DesktopBridge::HandleMessage(UINT message, WPARAM wparam,
 
 DesktopBridge::~DesktopBridge() {
   if (clipboard_listening_) RemoveClipboardFormatListener(window_);
+  KillTimer(window_, kTrayRetry);
   UnregisterHotKey(window_, kHotkey);
   WTSUnRegisterSessionNotification(window_);
   RemovePropW(window_, instance_property.c_str());
