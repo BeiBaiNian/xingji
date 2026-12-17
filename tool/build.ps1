@@ -1,5 +1,6 @@
 param([switch]$SkipTests)
 . "$PSScriptRoot\release_temp.ps1"
+. "$PSScriptRoot\version.ps1"
 # Flutter, MSVC and Inno Setup write progress and notices to stderr. Keep a
 # redirected or merged build log from turning those notices into terminating
 # errors; every step below still checks its own exit code.
@@ -36,7 +37,7 @@ Invoke-XingJiRelease -Build {
   if (-not $IsccExe) {
     throw 'Inno Setup compiler not found. Install Inno Setup or set XINGJI_ISCC to ISCC.exe.'
   }
-  & $IsccExe ".\installer\xingji.iss" "/DDistDir=$DistRoot"
+  & $IsccExe ".\installer\xingji.iss" "/DDistDir=$DistRoot" "/DAppVersion=$AppVersion" "/DAppBuild=$BuildNumber"
   if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
-  & "$PSScriptRoot\package_release.ps1"
+  & "$PSScriptRoot\package_release.ps1" -Version $AppVersion
 }

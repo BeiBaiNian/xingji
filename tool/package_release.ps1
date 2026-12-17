@@ -1,6 +1,7 @@
-﻿param([string]$Version = '0.5.1')
+﻿param([string]$Version = '')
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\paths.ps1"
+if (-not $Version) { . "$PSScriptRoot\version.ps1"; $Version = $AppVersion }
 $OutputDirectory = $DistRoot
 $InstallerName = "XingJi-$Version-Windows-x64-Setup.exe"
 $Installer = Join-Path $OutputDirectory $InstallerName
@@ -24,7 +25,7 @@ $ReadmeContent = @(
   ''
   '首页展示今天全部待办，按紧急程度和时间排序；已过时间的事项自动变灰置后，仍可继续处理。左侧范围菜单采用圆角与图标，当前范围有勾选提示。'
   ''
-  '“按日期查看”可回看归档和未来安排。回收站支持二次确认后永久删除。仍使用 PostgreSQL 结构 v1 的资料库，可由管理员执行安装目录中的 database/002_permanent_delete.sql 升级到 v2，详情见同目录的 README.md。'
+  '“按日期查看”可回看归档和未来安排。回收站支持二次确认后永久删除。仍使用 PostgreSQL 结构 v1 的资料库，可由管理员按顺序执行安装目录中的 database/002_permanent_delete.sql 升级到 v2，再执行 003_changes_compaction.sql 压缩变更日志，详情见同目录的 README.md。'
   ''
   '本发行包按其开源许可证分发，条款见 LICENSE.txt；随包第三方组件声明见安装目录的 docs/THIRD_PARTY_NOTICES.txt。'
 )

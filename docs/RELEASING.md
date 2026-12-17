@@ -1,6 +1,6 @@
 ---
 date: "2026-11-22"
-updated: "2026-11-23"
+updated: "2026-12-17"
 ---
 
 # 星记发布流程
@@ -11,16 +11,14 @@ updated: "2026-11-23"
 
 ## 1. 同步版本号
 
-一次发布要改完下面四处，漏一处会导致安装器或 APK 版本不一致。
+版本号已收敛为单一来源：构建脚本、Inno Setup 安装器和 APK 输出文件名均通过 [tool/version.ps1](../tool/version.ps1) 自动读取，发版只需更新以下两处数值与对应说明文档：
 
 | 位置 | 字段 |
 | --- | --- |
-| [pubspec.yaml](../pubspec.yaml) | `version: 0.5.1+9`（语义版本 + 构建号） |
-| [installer/xingji.iss](../installer/xingji.iss) | `AppVersion`、`VersionInfoVersion` |
-| [tool/package_release.ps1](../tool/package_release.ps1) | `param([string]$Version = '0.5.1')` |
-| [tool/build_android.ps1](../tool/build_android.ps1) | 递增 `--build-number`，更新 APK 输出名 |
+| [pubspec.yaml](../pubspec.yaml) | `version: 0.5.1+9`（语义版本 + Windows 构建号） |
+| [tool/android_build_number.txt](../tool/android_build_number.txt) | Android `versionCode`（单调递增整数，如 `16`） |
 
-改完更新 [README.md](../README.md) 的安装表、[docs/USER_GUIDE.md](USER_GUIDE.md) 中的文件名，并在[开发交接](AGENT_HANDOFF.md#发布与验收记录)追加一条验收记录。
+改完更新 [README.md](../README.md) 的安装表、[docs/USER_GUIDE.md](USER_GUIDE.md) 中的文件名，并在[开发交接](AGENT_HANDOFF.md#发布与验收记录)追加一条验收记录。推送 `v*` 标签时，[.github/workflows/release.yml](../.github/workflows/release.yml) 会自动校验标签名、`pubspec.yaml`、Android 构建号单调性以及文档中的版本号是否一致。
 
 ## 2. 构建两个发行包
 
@@ -49,12 +47,11 @@ updated: "2026-11-23"
 两端都构建完成后，从这次要上传的三个文件重新计算清单。重新构建任一端后再执行一次。
 
 ```powershell
-. .\tool\paths.ps1
-$version = '0.5.1'
+. .\tool\version.ps1
 $assets = @(
-    (Join-Path $DistRoot "XingJi-$version-Windows-x64-Setup.exe")
-    (Join-Path $DistRoot "XingJi-$version-Windows-x64.zip")
-    (Join-Path $DistRoot "android\XingJi-$version-Android.apk")
+    (Join-Path $DistRoot "XingJi-$AppVersion-Windows-x64-Setup.exe")
+    (Join-Path $DistRoot "XingJi-$AppVersion-Windows-x64.zip")
+    (Join-Path $DistRoot "android\XingJi-$AppVersion-Android.apk")
 )
 $hashes = Get-FileHash -LiteralPath $assets -Algorithm SHA256 -ErrorAction Stop
 $hashes | ForEach-Object { $_.Hash.ToLowerInvariant() + '  ' + [IO.Path]::GetFileName($_.Path) } |

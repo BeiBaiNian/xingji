@@ -1,6 +1,6 @@
 ---
 date: "2026-11-17"
-updated: "2026-11-23"
+updated: "2026-12-17"
 ---
 
 # 星记双端构建与发布
@@ -38,12 +38,13 @@ updated: "2026-11-23"
 | --- | --- | --- |
 | Windows | `.\tool\build.ps1` | `dist\` 下的 x64 安装器、含安装器与安装说明的 ZIP、SHA-256 清单。 |
 | Android | `.\tool\build_android.ps1` | `dist\android\` 下的签名 APK、使用说明、第三方声明、许可证和 SHA-256 清单。 |
+| 跨平台（Linux / macOS / Windows） | `dart run tool/check.dart` | 依赖解析、静态分析与测试；加 `--build-android` 可生成 Android Release APK 并更新第三方声明。 |
 
 两个入口默认运行依赖解析、静态分析、测试和 Release 编译。同一份代码已完成回归时，重复打包可加 `-SkipTests`。临时目录按构建任务分配并在结束后回收，SDK 和依赖缓存可复用。[Windows 脚本](../tool/build.ps1) · [Android 脚本](../tool/build_android.ps1)
 
-- **Windows 版本与分发**　应用版本和构建号取自 [pubspec.yaml](../pubspec.yaml)。发布时同步更新[安装器定义](../installer/xingji.iss)的版本、[ZIP 脚本](../tool/package_release.ps1)的默认版本和安装说明。保留现有安装器 AppId、`XingJi.Desktop` 通知身份及 `xingji://` 协议。安装器包含 Flutter 引擎、DLL、运行库和 `data` 目录。
-- **Android 覆盖升级**　沿用包名 `app.xingji.memo`、原发布密钥并递增 `--build-number`，同时更新脚本中的 APK 输出名。脚本将签名参数传给 Gradle，随后用 `apksigner` 核对签名。签名材料由发布环境单独保管：默认读取 `.signing\`（或 `XINGJI_SIGNING_DIR`），也可用 `XINGJI_ANDROID_KEYSTORE`、`XINGJI_ANDROID_STORE_PASSWORD`、`XINGJI_ANDROID_KEY_PASSWORD` 直接提供。证书指纹通过 `XINGJI_EXPECTED_CERT` 或签名目录下的 `release-cert.sha256` 固定；两者都不存在时只打印警告，方便其他开发者用本地密钥构建。
-- **随包文档**　`docs/USER_GUIDE.md` 是两端使用说明的原稿。Android 脚本复制分发副本，Windows 安装器嵌入打包时的版本。数据库说明和 SQL 随 Windows 安装。两端使用 `collect_notices.ps1` 从依赖许可证生成的 UTF-8 第三方声明。[数据库说明](../database/README.md) · [声明生成脚本](../tool/collect_notices.ps1)
+- **Windows 版本与分发**　语义版本与 Windows 构建号统一由 `tool/version.ps1` 从 [pubspec.yaml](../pubspec.yaml) 解析，自动传给[安装器定义](../installer/xingji.iss)（`/DAppVersion`、`/DAppBuild`）和[ZIP 脚本](../tool/package_release.ps1)。保留现有安装器 AppId、`XingJi.Desktop` 通知身份及 `xingji://` 协议。安装器包含 Flutter 引擎、DLL、运行库和 `data` 目录。
+- **Android 覆盖升级**　沿用包名 `app.xingji.memo` 与原发布密钥，Android `versionCode` 由 [tool/android_build_number.txt](../tool/android_build_number.txt) 单调递增管理，APK 输出名自动使用 `pubspec.yaml` 的语义版本。脚本将签名参数传给 Gradle，随后自动选择 `ANDROID_HOME\build-tools` 下最高版本的 `apksigner`（或 `XINGJI_APKSIGNER`）核对签名。签名材料由发布环境单独保管：默认读取 `.signing\`（或 `XINGJI_SIGNING_DIR`），也可用 `XINGJI_ANDROID_KEYSTORE`、`XINGJI_ANDROID_STORE_PASSWORD`、`XINGJI_ANDROID_KEY_PASSWORD` 直接提供。证书指纹通过 `XINGJI_EXPECTED_CERT` 或签名目录下的 `release-cert.sha256` 固定；两者都不存在时只打印警告，方便其他开发者用本地密钥构建。
+- **随包文档**　`docs/USER_GUIDE.md` 是两端使用说明的原稿。Android 脚本复制分发副本，Windows 安装器嵌入打包时的版本。数据库说明和 SQL 随 Windows 安装。两端使用 `collect_notices.ps1`（非 Windows 环境可用 `dart run tool/collect_notices.dart`）从依赖许可证生成 UTF-8 第三方声明。[数据库说明](../database/README.md) · [声明生成脚本](../tool/collect_notices.ps1)
 
 ## 运行测试
 
@@ -58,7 +59,7 @@ flutter test --no-pub --concurrency=1
 
 ### PostgreSQL 与 TLS
 
-五项数据库用例默认跳过。使用独立测试实例，按[数据库说明](../database/README.md)准备 v2 结构，并按[同步用例](../test/sync_integration_test.dart)和[删除用例](../test/purge_sync_test.dart)配置测试角色。用例连接回环地址上的 55473 端口，TLS 测试证书应在有效期内，DNS SAN 包含 `localhost`。[TLS 用例](../test/transport_test.dart)
+五项数据库用例在本地默认跳过，在 GitHub Actions 的 `postgres` 任务中由 [tool/ci/start_pg_test.sh](../tool/ci/start_pg_test.sh) 启动带 TLS 的 PostgreSQL 16 容器自动运行。本地复现时可使用该脚本，或准备独立测试实例：按[数据库说明](../database/README.md)执行 `001`–`003` 脚本并执行 [tool/ci/pg_test_setup.sql](../tool/ci/pg_test_setup.sql) 创建测试角色。用例连接回环地址上的 55473 端口，TLS 测试证书应在有效期内，DNS SAN 包含 `localhost`。[TLS 用例](../test/transport_test.dart)
 
 ```powershell
 $env:XINGJI_TEST_CA = (Resolve-Path -LiteralPath (Read-Host '测试 CA 的 PEM 文件路径')).Path

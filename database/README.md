@@ -9,11 +9,11 @@ updated: "2026-12-17"
 
 | 数据库现状 | 管理员操作 |
 | --- | --- |
-| 新库，尚无星记结构 | 执行 [001_init.sql](001_init.sql)，再执行 [003_changes_compaction.sql](003_changes_compaction.sql)（可选，推荐），最后创建日常登录账号 |
-| 正在使用星记 v1 | 在原库执行 [002_permanent_delete.sql](002_permanent_delete.sql)，再执行 003 |
-| 已是 v2 | 推荐执行 003 压缩变更日志，然后配置设备和授权 |
+| 新库，尚无星记结构 | 按序执行 [001_init.sql](001_init.sql)、[002_permanent_delete.sql](002_permanent_delete.sql) 与 [003_changes_compaction.sql](003_changes_compaction.sql)，最后创建日常登录账号 |
+| 正在使用星记 v1 | 在原库按序执行 [002_permanent_delete.sql](002_permanent_delete.sql) 与 [003_changes_compaction.sql](003_changes_compaction.sql) |
+| 已是 v2 | 推荐执行 [003_changes_compaction.sql](003_changes_compaction.sql) 压缩变更日志，然后配置设备和授权 |
 
-在已有星记数据库中执行 `SELECT xingji.api_version();` 可查询结构版本，结果为 `2` 表示已升级。下文的命令都从包含这两个 SQL 文件的目录运行。请替换示例连接参数，密码在提示时输入。
+在已有星记数据库中执行 `SELECT xingji.api_version();` 可查询结构版本，结果为 `2` 表示已升级。`001_init.sql` 仅包含 v1 基础结构，不再重复拼接升级脚本；下文的命令都从包含这些 SQL 文件的目录运行。请替换示例连接参数，密码在提示时输入。
 
 ## 现有数据库升级到永久删除功能（结构 v2）
 
@@ -45,10 +45,10 @@ psql -h 127.0.0.1 -p 5432 -U postgres -d xingji -W -v ON_ERROR_STOP=1 -f ./003_c
 
 建议在局域网或 VPN 内运行数据库。客户端默认校验 TLS 证书及主机名，可选择 CA PEM 文件。测试用的无 TLS 模式须在界面显式勾选。
 
-用数据库管理员执行（不要在命令行写数据库密码）：
+用数据库管理员按编号顺序一次执行全部结构脚本（不要在命令行写数据库密码）：
 
 ```powershell
-psql -h 127.0.0.1 -p 5432 -U postgres -d xingji -W -v ON_ERROR_STOP=1 -f ./001_init.sql
+psql -h 127.0.0.1 -p 5432 -U postgres -d xingji -W -v ON_ERROR_STOP=1 -f ./001_init.sql -f ./002_permanent_delete.sql -f ./003_changes_compaction.sql
 ```
 
 ## 设备账号与授权

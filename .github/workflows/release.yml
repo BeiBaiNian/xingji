@@ -1,0 +1,55 @@
+name: Release check
+
+# 打版本标签时，核对标签、pubspec.yaml 与随包文档中的版本一致，
+# 避免只改了一处就发布。构建与签名仍按 docs/RELEASING.md 在发布环境进行。
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: version consistency
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: read pubspec version
+        id: pubspec
+        run: |
+          line="$(grep -E '^version:[[:space:]]*[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+[[:space:]]*$' pubspec.yaml)"
+          [ -n "$line" ] || { echo "pubspec.yaml has no 'version: x.y.z+n'" >&2; exit 1; }
+          version="$(echo "$line" | sed -E 's/^version:[[:space:]]*([0-9.]+)\+.*/\1/')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: tag matches pubspec
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          [ "${GITHUB_REF_NAME}" = "v${{ steps.pubspec.outputs.version }}" ] || {
+            echo "tag ${GITHUB_REF_NAME} does not match pubspec version ${{ steps.pubspec.outputs.version }}" >&2
+            exit 1
+          }
+
+      - name: android build number never goes backwards
+        run: |
+          number="$(tr -d '[:space:]' < tool/android_build_number.txt)"
+          echo "$number" | grep -Eq '^[0-9]+$' || { echo "tool/android_build_number.txt must be one integer" >&2; exit 1; }
+          if git describe --tags --abbrev=0 HEAD~1 >/dev/null 2>&1; then
+            previous_tag="$(git describe --tags --abbrev=0 HEAD~1)"
+            if git cat-file -e "$previous_tag:tool/android_build_number.txt" 2>/dev/null; then
+              previous="$(git show "$previous_tag:tool/android_build_number.txt" | tr -d '[:space:]')"
+              [ "$number" -ge "$previous" ] || { echo "android build number $number is lower than $previous in $previous_tag" >&2; exit 1; }
+            fi
+          fi
+
+      - name: docs mention the released version
+        run: |
+          version="${{ steps.pubspec.outputs.version }}"
+          for file in README.md docs/USER_GUIDE.md; do
+            grep -q "$version" "$file" || { echo "$file does not mention $version" >&2; exit 1; }
+          done

@@ -1,7 +1,8 @@
 name: CI
 
-# 星记的静态分析与回归测试。版本按 docs/BUILD.md 固定为 Flutter 3.47.8（Dart 3.13.7）。
-# 测试跑在 Windows 上：test/core_test.dart 有 Platform.isWindows 分支，
+# 星记的静态分析、回归测试、PostgreSQL/TLS 集成测试与双端原生编译检查。
+# 版本按 docs/BUILD.md 固定为 Flutter 3.47.8（Dart 3.13.7）。
+# test 任务跑在 Windows 上：test/core_test.dart 有 Platform.isWindows 分支，
 # 且 sodium / sqlite3 的 native assets 需要 MSVC 与 CMake。
 
 on:
@@ -66,3 +67,95 @@ jobs:
       # --concurrency=1 是项目要求：并发实例会争用测试用的 SQLite 资料库。
       - name: test
         run: flutter test --no-pub --concurrency=1 --reporter=expanded
+
+  # 默认跳过的 5 项数据库 / TLS 用例（双设备同步、冲突、权限隔离、永久删除、
+  # 证书校验）在隔离的 PostgreSQL 16 上真实运行。脚本依次执行 001、002、003
+  # 并重复执行升级脚本，同时验证它们可重复运行。
+  postgres:
+    name: postgres integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.8
+          channel: stable
+          cache: true
+
+      - name: start PostgreSQL with TLS
+        run: bash tool/ci/start_pg_test.sh
+
+      - name: pub get
+        run: flutter pub get
+
+      - name: integration tests
+        env:
+          XINGJI_PG_TEST: "1"
+          XINGJI_TEST_CA: ${{ runner.temp }}/xingji-test-ca.pem
+        run: >-
+          flutter test --no-pub --concurrency=1 --reporter=expanded
+          test/sync_integration_test.dart
+          test/purge_sync_test.dart
+          test/transport_test.dart
+
+      - name: PostgreSQL log on failure
+        if: failure()
+        run: docker logs xingji-pg-test | tail -n 200
+
+  # 原生代码不在 flutter analyze 范围内（见 analysis_options.yaml），
+  # 这里至少保证 C++ / Kotlin 能编译通过。
+  build-windows:
+    name: build windows (debug)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.8
+          channel: stable
+          cache: true
+
+      - name: pub get
+        run: flutter pub get
+
+      - name: build
+        run: flutter build windows --debug --no-pub --target=lib/main.dart
+
+  build-android:
+    name: build android (debug)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.8
+          channel: stable
+          cache: true
+
+      - name: gradle cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
+      - name: pub get
+        run: flutter pub get
+
+      # 单一 ABI 即可验证 Kotlin / Gradle / sodium 原生构建，节省时间。
+      - name: build
+        run: flutter build apk --debug --no-pub --target=lib/main.dart --target-platform android-arm64

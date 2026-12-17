@@ -1,4 +1,10 @@
-#define AppVersion "0.5.1"
+; The version comes from pubspec.yaml: tool\build.ps1 passes /DAppVersion=<x.y.z> /DAppBuild=<n>.
+#ifndef AppVersion
+#error AppVersion is not defined. Build with tool\build.ps1 (it reads pubspec.yaml).
+#endif
+#ifndef AppBuild
+#error AppBuild is not defined. Build with tool\build.ps1 (it reads pubspec.yaml).
+#endif
 #ifndef ReleaseDir
 #define ReleaseDir "..\build\windows\x64\runner\Release"
 #endif
@@ -33,7 +39,7 @@ SetupLogging=yes
 UninstallDisplayName=星记 · 私人加密备忘录
 VersionInfoDescription=星记 Windows 安装程序
 VersionInfoProductName=星记
-VersionInfoVersion=0.5.1.9
+VersionInfoVersion={#AppVersion}.{#AppBuild}
 VersionInfoProductVersion={#AppVersion}
 
 [Languages]

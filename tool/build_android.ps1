@@ -1,5 +1,6 @@
 param([switch]$SkipTests)
 . "$PSScriptRoot\release_temp.ps1"
+. "$PSScriptRoot\version.ps1"
 # Gradle and apksigner write progress and notices to stderr. Keep a redirected
 # or merged build log from turning those notices into terminating errors; every
 # step below still checks its own exit code.
@@ -18,7 +19,7 @@ Invoke-XingJiRelease -Android -Build {
   }
   try {
     & "$PSScriptRoot\android_signing.ps1"
-    & $FlutterExe build apk --release --no-pub --target=lib/main.dart --build-number=16
+    & $FlutterExe build apk --release --no-pub --target=lib/main.dart --build-number=$AndroidBuildNumber
     if ($LASTEXITCODE -ne 0) { throw 'Android APK build failed' }
   } finally {
     foreach ($name in $signingEnvironment.Keys) {
@@ -27,9 +28,21 @@ Invoke-XingJiRelease -Android -Build {
   }
   $AndroidOutput = Join-Path $DistRoot 'android'
   New-Item -ItemType Directory -Force -Path $AndroidOutput -ErrorAction Stop | Out-Null
-  $AndroidApk = Join-Path $AndroidOutput 'XingJi-0.5.1-Android.apk'
+  $AndroidApk = Join-Path $AndroidOutput "XingJi-$AppVersion-Android.apk"
   $builtApk = (Resolve-Path 'build\app\outputs\flutter-apk\app-release.apk').Path
-  $signature = & (Join-Path $env:ANDROID_HOME 'build-tools\36.0.0\apksigner.bat') verify --verbose --print-certs $builtApk
+  # Newest installed Build-Tools unless XINGJI_APKSIGNER names one explicitly.
+  $ApkSigner = $env:XINGJI_APKSIGNER
+  if (-not $ApkSigner) {
+    $ApkSigner = Get-ChildItem -LiteralPath (Join-Path $env:ANDROID_HOME 'build-tools') -Directory -ErrorAction Stop |
+      Sort-Object -Descending -Property @{ Expression = {
+        $parsed = $null
+        if ([version]::TryParse(($_.Name -replace '-.*$', ''), [ref]$parsed)) { $parsed } else { [version]'0.0' }
+      } } |
+      ForEach-Object { Join-Path $_.FullName 'apksigner.bat' } |
+      Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+  }
+  if (-not $ApkSigner) { throw 'apksigner not found under ANDROID_HOME\build-tools. Install Android Build-Tools or set XINGJI_APKSIGNER.' }
+  $signature = & $ApkSigner verify --verbose --print-certs $builtApk
   if ($LASTEXITCODE -ne 0) { throw 'APK signature verification failed' }
   $signature
   # Pin the published upgrade chain only when the release certificate is known.
