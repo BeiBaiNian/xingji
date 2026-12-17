@@ -4,7 +4,6 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
-import '../core/image_attachment.dart';
 import 'desktop_service.dart';
 import 'dpapi.dart';
 import 'image_processing.dart';
@@ -74,28 +73,9 @@ class DeviceServices {
     }
   }
 
-  static Future<Uint8List?> pickImage() async {
-    if (mobile) return channel.invokeMethod<Uint8List>('pickImage');
-    final selected = await openFile(
-      acceptedTypeGroups: [
-        const XTypeGroup(
-          label: '图片',
-          extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'],
-        ),
-      ],
-    );
-    if (selected == null) return null;
-    final file = await File(selected.path).open();
-    try {
-      final length = await file.length();
-      if (length > ImageAttachment.maxInputBytes) {
-        throw const FormatException('请选择 32 MiB 以内的图片');
-      }
-      return await file.read(length);
-    } finally {
-      await file.close();
-    }
-  }
+  /// Android photo picker; desktop intentionally uses Ctrl+V clipboard paste only.
+  static Future<Uint8List?> pickImage() async =>
+      mobile ? channel.invokeMethod<Uint8List>('pickImage') : null;
 
   static Future<Uint8List?> pasteImage() async {
     if (mobile) return channel.invokeMethod<Uint8List>('pasteImage');

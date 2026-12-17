@@ -7,6 +7,9 @@
 *.cmd text eol=crlf
 
 *.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
 *.ico binary
 *.jar binary
 *.p12 binary
