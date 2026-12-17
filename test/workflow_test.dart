@@ -586,8 +586,13 @@ void main() {
     );
     final current = store.get(memo.id)!.packet.operationId;
     final pendingBefore = store.pendingCount;
+    // Outbox coalescing updates the tail when two operations are already queued,
+    // so abort on either INSERT or UPDATE to test full transaction rollback.
     store.db.execute(
       "CREATE TRIGGER fixture_restore_failure BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT, 'fixture'); END",
+    );
+    store.db.execute(
+      "CREATE TRIGGER fixture_restore_update_failure BEFORE UPDATE ON outbox BEGIN SELECT RAISE(ABORT, 'fixture'); END",
     );
     await expectLater(
       app.restoreVersion(memo.id, version, expectedOperationId: current),
@@ -597,6 +602,7 @@ void main() {
     expect(store.history(memo.id), hasLength(1));
     expect(store.pendingCount, pendingBefore);
     store.db.execute('DROP TRIGGER fixture_restore_failure');
+    store.db.execute('DROP TRIGGER fixture_restore_update_failure');
     await app.delete(app.memos.single);
     await app.purge(app.memos.single);
     await expectLater(

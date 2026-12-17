@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:timezone/data/latest.dart' as timezone_data;
@@ -347,6 +346,11 @@ void main() {
     expect(joinApp.message, contains('已用恢复码接入资料库'));
     expect(joinCrypto.decrypt(sample).title, '来自远程的密文');
 
+    // Let the initial unawaited background sync attempt settle before rotating the envelope.
+    for (var i = 0; i < 50 && joinApp.sync.running; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(joinApp.sync.running, false);
     await joinApp.changePassword('reset-after-recovery-join');
     final verifier = await VaultCrypto.initialize();
     await verifier.unlock(joinStore.envelope!, 'reset-after-recovery-join');
