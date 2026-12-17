@@ -9,15 +9,15 @@ updated: "2026-12-17"
 
 仓库包含应用源码、图标、测试、文档和数据库结构脚本。`pubspec.lock` 锁定 Dart 依赖，Gradle Wrapper 按工程指定的版本下载 Gradle。
 
-## 安装 0.5.1
+## 安装 0.5.2
 
 版本发布后，可在本仓库的 Releases（发行版）页下载以下文件。
 
 | 平台 | 系统与构建号 | 发布资源 |
 | --- | --- | --- |
-| Windows | Windows 11 x64，构建号 9 | `XingJi-0.5.1-Windows-x64.zip`（含安装器、安装说明和许可证） |
-| Windows | Windows 11 x64，构建号 9 | `XingJi-0.5.1-Windows-x64-Setup.exe` |
-| Android | Android 8.0 或以上，构建号 16 | `XingJi-0.5.1-Android.apk`（v2 签名，ARMv7 / ARM64 / x86_64） |
+| Windows | Windows 11 x64，构建号 10 | `XingJi-0.5.2-Windows-x64.zip`（含安装器、安装说明和许可证） |
+| Windows | Windows 11 x64，构建号 10 | `XingJi-0.5.2-Windows-x64-Setup.exe` |
+| Android | Android 8.0 或以上，构建号 17 | `XingJi-0.5.2-Android.apk`（v2 签名，ARMv7 / ARM64 / x86_64） |
 
 Windows 任选一种下载。可以直接运行安装器，也可以将 ZIP 解压到“下载”文件夹后运行其中的同一个安装器。Android 可用同一签名的 APK 覆盖升级。用同页的 `SHA256SUMS.txt` 核对下载文件。[安装与升级说明](docs/USER_GUIDE.md#安装与升级)
 

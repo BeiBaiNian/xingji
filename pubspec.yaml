@@ -1,7 +1,7 @@
 name: xingji
 description: Private, offline-first encrypted memo for Windows and Android.
 publish_to: none
-version: 0.5.1+9
+version: 0.5.2+10
 
 environment:
   sdk: '>=3.13.0 <4.0.0'

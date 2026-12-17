@@ -500,7 +500,7 @@ class _MobileSettingsState extends State<MobileSettings> {
                   value: app.darkMode,
                   onChanged: (_) => app.toggleTheme(),
                 ),
-                text('星记 ${appBuildName ?? '0.5.1'} · Android\n兼容 Android 8.0 及以上'),
+                text('星记 ${appBuildName ?? '0.5.2'} · Android\n兼容 Android 8.0 及以上'),
                 TextButton(
                   onPressed: () => showLicensePage(
                     context: context,

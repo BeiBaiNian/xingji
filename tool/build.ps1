@@ -8,11 +8,9 @@ $ErrorActionPreference = 'Continue'
 
 Invoke-XingJiRelease -Build {
   Get-XingJiDependencies
-  & $FlutterExe analyze --no-pub
-  if ($LASTEXITCODE -ne 0) { throw 'Static analysis failed' }
+  Invoke-XingJiTool $FlutterExe @('analyze', '--no-pub') 'Static analysis failed'
   if (-not $SkipTests) {
-    & $FlutterExe test --no-pub --concurrency=1
-    if ($LASTEXITCODE -ne 0) { throw 'Tests failed' }
+    Invoke-XingJiTool $FlutterExe @('test', '--no-pub', '--concurrency=1') 'Tests failed'
   }
   $VsWhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
   $VsInstance = & $VsWhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -format json | ConvertFrom-Json | Select-Object -First 1
@@ -25,8 +23,7 @@ Invoke-XingJiRelease -Build {
     $env:XINGJI_PORTABLE_VS_INSTANCE = "$($VsRoot.Replace('\','/')),version=$buildVersion"
     $env:CMAKE_TOOLCHAIN_FILE = Join-Path $PSScriptRoot 'portable_msvc.cmake'
   }
-  & $FlutterExe build windows --release --no-pub --target=lib/main.dart
-  if ($LASTEXITCODE -ne 0) { throw 'Windows build failed' }
+  Invoke-XingJiTool $FlutterExe @('build', 'windows', '--release', '--no-pub', '--target=lib/main.dart') 'Windows build failed'
   $ReleaseDirectory = (Resolve-Path '.\build\windows\x64\runner\Release' -ErrorAction Stop).Path
   $RuntimeDirectory = Get-ChildItem -LiteralPath (Join-Path $VsRoot 'VC\Redist\MSVC') -Directory |
     Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName 'x64\Microsoft.VC143.CRT' } |
@@ -37,7 +34,6 @@ Invoke-XingJiRelease -Build {
   if (-not $IsccExe) {
     throw 'Inno Setup compiler not found. Install Inno Setup or set XINGJI_ISCC to ISCC.exe.'
   }
-  & $IsccExe ".\installer\xingji.iss" "/DDistDir=$DistRoot" "/DAppVersion=$AppVersion" "/DAppBuild=$BuildNumber"
-  if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
+  Invoke-XingJiTool $IsccExe @('.\installer\xingji.iss', "/DDistDir=$DistRoot", "/DAppVersion=$AppVersion", "/DAppBuild=$BuildNumber") 'Installer compilation failed'
   & "$PSScriptRoot\package_release.ps1" -Version $AppVersion
 }

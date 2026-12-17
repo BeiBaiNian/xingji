@@ -35,6 +35,20 @@ function Close-XingJiReleaseTemp([string]$Root, [IO.FileStream]$Lease) {
   }
 }
 
+function Invoke-XingJiTool([string]$Executable, [string[]]$Arguments, [string]$FailureMessage) {
+  # Route tool stderr through Write-Host so nested `powershell -File` calls do
+  # not surface progress/mirror notices as NativeCommandError in the caller.
+  $ErrorActionPreference = 'Continue'
+  & $Executable @Arguments 2>&1 | ForEach-Object {
+    if ($_ -is [System.Management.Automation.ErrorRecord]) {
+      Write-Host $_.Exception.Message
+    } else {
+      Write-Host $_
+    }
+  }
+  if ($LASTEXITCODE -ne 0) { throw $FailureMessage }
+}
+
 function Invoke-XingJiRelease([scriptblock]$Build, [switch]$Android) {
   $ErrorActionPreference = 'Stop'
   $saved = @{}

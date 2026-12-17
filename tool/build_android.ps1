@@ -7,11 +7,9 @@ param([switch]$SkipTests)
 $ErrorActionPreference = 'Continue'
 Invoke-XingJiRelease -Android -Build {
   Get-XingJiDependencies
-  & $FlutterExe analyze --no-pub
-  if ($LASTEXITCODE -ne 0) { throw 'Static analysis failed' }
+  Invoke-XingJiTool $FlutterExe @('analyze', '--no-pub') 'Static analysis failed'
   if (-not $SkipTests) {
-    & $FlutterExe test --no-pub --concurrency=1
-    if ($LASTEXITCODE -ne 0) { throw 'Regression tests failed' }
+    Invoke-XingJiTool $FlutterExe @('test', '--no-pub', '--concurrency=1') 'Regression tests failed'
   }
   $signingEnvironment = @{}
   foreach ($name in 'XINGJI_ANDROID_KEYSTORE','XINGJI_ANDROID_STORE_PASSWORD','XINGJI_ANDROID_KEY_PASSWORD') {
@@ -19,8 +17,7 @@ Invoke-XingJiRelease -Android -Build {
   }
   try {
     & "$PSScriptRoot\android_signing.ps1"
-    & $FlutterExe build apk --release --no-pub --target=lib/main.dart --build-number=$AndroidBuildNumber
-    if ($LASTEXITCODE -ne 0) { throw 'Android APK build failed' }
+    Invoke-XingJiTool $FlutterExe @('build', 'apk', '--release', '--no-pub', '--target=lib/main.dart', "--build-number=$AndroidBuildNumber") 'Android APK build failed'
   } finally {
     foreach ($name in $signingEnvironment.Keys) {
       [Environment]::SetEnvironmentVariable($name, $signingEnvironment[$name])
@@ -42,7 +39,7 @@ Invoke-XingJiRelease -Android -Build {
       Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
   }
   if (-not $ApkSigner) { throw 'apksigner not found under ANDROID_HOME\build-tools. Install Android Build-Tools or set XINGJI_APKSIGNER.' }
-  $signature = & $ApkSigner verify --verbose --print-certs $builtApk
+  $signature = (& $ApkSigner verify --verbose --print-certs $builtApk 2>&1 | ForEach-Object { "$_" })
   if ($LASTEXITCODE -ne 0) { throw 'APK signature verification failed' }
   $signature
   # Pin the published upgrade chain only when the release certificate is known.
