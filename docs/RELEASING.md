@@ -18,7 +18,7 @@ updated: "2026-12-17"
 | [pubspec.yaml](../pubspec.yaml) | `version: 0.5.1+9`（语义版本 + Windows 构建号） |
 | [tool/android_build_number.txt](../tool/android_build_number.txt) | Android `versionCode`（单调递增整数，如 `16`） |
 
-改完更新 [README.md](../README.md) 的安装表、[docs/USER_GUIDE.md](USER_GUIDE.md) 中的文件名，并在[开发交接](AGENT_HANDOFF.md#发布与验收记录)追加一条验收记录。推送 `v*` 标签时，[.github/workflows/release.yml](../.github/workflows/release.yml) 会自动校验标签名、`pubspec.yaml`、Android 构建号单调性以及文档中的版本号是否一致。
+`README.md` 顶部的 Release 徽章与下载链接会自动指向 GitHub 最新发行版，无需每次手动修改文件名；只需按需在[开发交接](AGENT_HANDOFF.md#发布与验收记录)追加一条验收记录。推送 `v*` 标签时，[.github/workflows/release.yml](../.github/workflows/release.yml) 会自动校验标签名与 `pubspec.yaml` 是否一致以及 Android 构建号单调性。
 
 ## 2. 构建两个发行包
 

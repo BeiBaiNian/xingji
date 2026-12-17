@@ -1,7 +1,7 @@
 name: Release check
 
-# 打版本标签时，核对标签、pubspec.yaml 与随包文档中的版本一致，
-# 避免只改了一处就发布。构建与签名仍按 docs/RELEASING.md 在发布环境进行。
+# 打版本标签时，核对标签与 pubspec.yaml 版本一致、Android 构建号单调递增，
+# 避免漏改版本号就发布。构建与签名仍按 docs/RELEASING.md 在发布环境进行。
 
 on:
   push:
@@ -46,10 +46,3 @@ jobs:
               [ "$number" -ge "$previous" ] || { echo "android build number $number is lower than $previous in $previous_tag" >&2; exit 1; }
             fi
           fi
-
-      - name: docs mention the released version
-        run: |
-          version="${{ steps.pubspec.outputs.version }}"
-          for file in README.md docs/USER_GUIDE.md; do
-            grep -q "$version" "$file" || { echo "$file does not mention $version" >&2; exit 1; }
-          done
