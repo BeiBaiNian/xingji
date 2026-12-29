@@ -25,7 +25,7 @@ class Workspace extends StatefulWidget {
 class _WorkspaceState extends State<Workspace> {
   final searchFocus = FocusNode();
   final searchText = TextEditingController();
-  String? editingId, homeNotice;
+  String? editingId, creatingId, homeNotice;
   bool working = false;
   AppController get app => widget.app;
 
@@ -70,6 +70,7 @@ class _WorkspaceState extends State<Workspace> {
     if (!mounted) return;
     setState(() {
       editingId = null;
+      creatingId = null;
       homeNotice = notice;
     });
     if (app.filter == 'date') {
@@ -88,13 +89,19 @@ class _WorkspaceState extends State<Workspace> {
     if (mounted) {
       setState(() {
         editingId = memo.id;
+        creatingId = memo.id;
         homeNotice = null;
       });
     }
   });
   Future<void> select(String id) => action(() async {
     await app.flushEditor?.call();
-    if (mounted) setState(() => editingId = null);
+    if (mounted) {
+      setState(() {
+        editingId = null;
+        creatingId = null;
+      });
+    }
     app.select(id);
   });
   Future<void> navigate(String filter) => action(() async {
@@ -102,6 +109,7 @@ class _WorkspaceState extends State<Workspace> {
     if (mounted) {
       setState(() {
         editingId = null;
+        creatingId = null;
         homeNotice = null;
       });
     }
@@ -109,7 +117,12 @@ class _WorkspaceState extends State<Workspace> {
   });
   Future<void> toggle(Memo memo) => action(() async {
     await app.flushEditor?.call();
-    if (mounted) setState(() => editingId = null);
+    if (mounted) {
+      setState(() {
+        editingId = null;
+        creatingId = null;
+      });
+    }
     await app.toggleDone(app.memos.firstWhere((m) => m.id == memo.id));
   });
   Future<void> remove(Memo memo) => action(() async {
@@ -513,14 +526,17 @@ class _WorkspaceState extends State<Workspace> {
                                   key: ValueKey('edit-${selected.id}'),
                                   app: app,
                                   memo: selected,
+                                  isNew: creatingId == selected.id,
                                   onSaved: () => home(notice: '已保存'),
                                 )
                               : MemoDetail(
                                   key: ValueKey('detail-${selected.id}'),
                                   app: app,
                                   memo: selected,
-                                  onEdit: () =>
-                                      setState(() => editingId = selected.id),
+                                  onEdit: () => setState(() {
+                                    editingId = selected.id;
+                                    creatingId = null;
+                                  }),
                                   onToggle: () => toggle(selected),
                                   onDelete: () => remove(selected),
                                   onPurge: () => purge(selected),

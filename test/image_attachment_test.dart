@@ -32,10 +32,18 @@ void main() {
   });
   tearDown(() => store.close());
 
-  MemoImageLink add(Uint8List bytes) {
+  MemoImageLink add(
+    Uint8List bytes, {
+    int maxPerMemo = ImageAttachment.defaultMaxPerMemo,
+  }) {
     final image = ImageAttachment(uuid.v4(), memo.id, 64, 32, bytes.length);
     final link = crypto.linkImage(memo.id, image);
-    store.addImage(link, crypto.encryptImage(image, bytes), packet.operationId);
+    store.addImage(
+      link,
+      crypto.encryptImage(image, bytes),
+      packet.operationId,
+      maxPerMemo: maxPerMemo,
+    );
     return link;
   }
 
@@ -284,5 +292,36 @@ void main() {
       () => bmpFromClipboardDib(dib.sublist(0, 50)),
       throwsFormatException,
     );
+  });
+
+  test('动态图片上限支持自定义调整与夹紧，下调上限后已有超限图片保留可读可删', () {
+    expect(ImageAttachment.clampMaxPerMemo(0), 1);
+    expect(ImageAttachment.clampMaxPerMemo(-5), 1);
+    expect(ImageAttachment.clampMaxPerMemo(999), ImageAttachment.hardMaxPerMemo);
+    final bytes = Uint8List.fromList([7, 8, 9, 10]);
+    for (var i = 0; i < 12; i++) {
+      add(bytes, maxPerMemo: 12);
+    }
+    expect(store.imageLinks(memo.id), hasLength(12));
+    expect(
+      () => add(bytes, maxPerMemo: 12),
+      throwsA(
+        isA<FormatException>().having(
+          (e) => e.message,
+          'message',
+          '每条备忘录最多添加 12 张图片',
+        ),
+      ),
+    );
+    // Lower limit to 5: existing 12 remain readable and removable, but adding fails.
+    expect(() => add(bytes, maxPerMemo: 5), throwsFormatException);
+    final links = store.imageLinks(memo.id);
+    expect(links, hasLength(12));
+    expect(
+      crypto.decryptImage(links.first, store.imageChunks(links.first.image)),
+      bytes,
+    );
+    store.removeImage(memo.id, links.first.image.id, packet.operationId);
+    expect(store.imageLinks(memo.id), hasLength(11));
   });
 }

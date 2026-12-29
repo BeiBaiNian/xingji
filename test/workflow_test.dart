@@ -270,6 +270,8 @@ void main() {
       expect(store.imageLinks(id), hasLength(1));
       await tester.tap(find.byKey(const Key('save-and-return')));
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('prompt-save-without-reminder')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(ValueKey('memo-row-$id')));
       await tester.pumpAndSettle();
       expect(find.byType(MemoDetail), findsOneWidget);
@@ -411,6 +413,8 @@ void main() {
     expect(app.search, text);
     await tester.enterText(search, '');
     await tester.tap(find.byKey(const Key('save-and-return')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('prompt-save-without-reminder')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(ValueKey('memo-row-$id')));
     await tester.pumpAndSettle();
@@ -624,6 +628,9 @@ void main() {
     expect(find.byType(MemoEditor), findsOneWidget);
     expect(store.history(app.memos.single.id), isEmpty);
     await tester.tap(find.byKey(const Key('save-and-return')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('new-memo-reminder-dialog')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('prompt-save-without-reminder')));
     await tester.pumpAndSettle();
     expect(app.selectedId, isNull);
     expect(find.byType(MemoEditor), findsNothing);
@@ -911,6 +918,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('save-and-return')));
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('prompt-save-without-reminder')));
+    await tester.pumpAndSettle();
     expect(app.memos.single.tags, ['工作', '灵感']);
     await app.toggleTheme();
     await tester.pumpAndSettle();
@@ -954,6 +963,117 @@ void main() {
     app.navigate('all');
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+    await unmount(tester);
+  });
+
+  testWidgets('图片区移除常驻说明小字，支持设置页自定义上限与下调兼容', (tester) async {
+    await mount(tester);
+    await tester.tap(find.byKey(const Key('new-memo')));
+    await tester.pumpAndSettle();
+    final id = app.selectedId!;
+    expect(find.text('本机图片 0/9'), findsOneWidget);
+    expect(find.byKey(const Key('memo-images-info')), findsOneWidget);
+    expect(find.text('复制图片后，在标题或正文按 Ctrl+V 添加'), findsNothing);
+    expect(find.text('图片仅保存在此设备，未纳入同步、备份和修改历史。'), findsNothing);
+
+    // Open settings -> 编辑偏好 -> change max images to 12.
+    await tester.tap(find.byTooltip('设置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('编辑偏好'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('max-images-input')), '12');
+    await tester.tap(find.byKey(const Key('max-images-apply')));
+    await tester.pumpAndSettle();
+    expect(app.maxImagesPerMemo, 12);
+    await tester.tap(find.byIcon(Icons.close).first);
+    await tester.pumpAndSettle();
+    expect(find.text('本机图片 0/12'), findsOneWidget);
+
+    final jpeg = img.encodeJpg(img.Image(width: 4, height: 4));
+    for (var i = 0; i < 12; i++) {
+      app.addImage(id, (jpeg: jpeg, width: 4, height: 4));
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('本机图片 12/12'), findsOneWidget);
+    expect(
+      () => app.addImage(id, (jpeg: jpeg, width: 4, height: 4)),
+      throwsFormatException,
+    );
+
+    // Downgrade limit to 5: all 12 images stay visible & removable.
+    app.setMaxImagesPerMemo(5);
+    await tester.pumpAndSettle();
+    expect(find.text('本机图片 12/5'), findsOneWidget);
+    expect(find.textContaining('已超出当前上限'), findsOneWidget);
+    expect(store.imageLinks(id), hasLength(12));
+    await unmount(tester);
+  });
+
+  testWidgets('新建未设提醒保存前轻提示：快捷预设、连选日期时间、已有条目不打扰与开关生效', (tester) async {
+    await mount(tester);
+    // 1. New memo without reminder -> preset 30m sets dueAt and saves directly.
+    await tester.tap(find.byKey(const Key('new-memo')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('memo-title')), '快捷提醒任务');
+    await tester.tap(find.byKey(const Key('save-and-return')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('new-memo-reminder-dialog')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('prompt-preset-30m')));
+    await tester.pumpAndSettle();
+    expect(find.byType(MemoEditor), findsNothing);
+    expect(app.memos.single.dueAt, isNotNull);
+
+    // 2. New memo -> pick date & time chained flow.
+    await tester.tap(find.byKey(const Key('new-memo')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('memo-title')), '手动选时任务');
+    await tester.tap(find.byKey(const Key('save-and-return')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('prompt-pick-datetime')));
+    await tester.pumpAndSettle();
+    final l10n = MaterialLocalizations.of(
+      tester.element(find.byType(DatePickerDialog)),
+    );
+    expect(find.byType(DatePickerDialog), findsOneWidget);
+    await tester.tap(find.text(l10n.okButtonLabel));
+    await tester.pumpAndSettle();
+    expect(find.byType(TimePickerDialog), findsOneWidget);
+    await tester.tap(find.text(l10n.okButtonLabel));
+    await tester.pumpAndSettle();
+    expect(find.byType(MemoEditor), findsNothing);
+    final manual = app.memos.firstWhere((m) => m.title == '手动选时任务');
+    expect(manual.dueAt, isNotNull);
+
+    // 3. Existing memo without reminder -> editing & saving never prompts.
+    final plain = Memo(title: '纯参考笔记', body: '- **重点**：`代码`');
+    await app.save(plain);
+    app.select(plain.id);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('toggle-markdown-raw')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('toggle-markdown-raw')));
+    await tester.pumpAndSettle();
+    expect(find.text('- **重点**：`代码`'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('edit-memo')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('editor-mode-preview')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('memo-body-preview')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('editor-mode-edit')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('save-and-return')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('new-memo-reminder-dialog')), findsNothing);
+    expect(find.byType(MemoEditor), findsNothing);
+
+    // 4. Disable prompt via setting -> new memo without reminder saves directly.
+    await app.setting('prompt_reminder_on_new_save', false);
+    await tester.tap(find.byKey(const Key('new-memo')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('memo-title')), '静默保存笔记');
+    await tester.tap(find.byKey(const Key('save-and-return')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('new-memo-reminder-dialog')), findsNothing);
+    expect(find.byType(MemoEditor), findsNothing);
     await unmount(tester);
   });
 }

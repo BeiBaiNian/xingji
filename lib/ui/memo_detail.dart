@@ -4,6 +4,7 @@ import 'package:timezone/timezone.dart' as tz;
 import '../core/app_controller.dart';
 import '../core/models.dart';
 import 'dialogs.dart';
+import 'markdown_view.dart';
 import 'memo_actions.dart';
 import 'memo_images.dart';
 import 'theme.dart';
@@ -20,7 +21,7 @@ String reminderInZone(Memo memo) {
       '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 }
 
-class MemoDetail extends StatelessWidget {
+class MemoDetail extends StatefulWidget {
   const MemoDetail({
     super.key,
     required this.app,
@@ -42,6 +43,33 @@ class MemoDetail extends StatelessWidget {
       onStopRepeat,
       onPurge;
   final VoidCallback? onBackToDates;
+
+  @override
+  State<MemoDetail> createState() => _MemoDetailState();
+}
+
+class _MemoDetailState extends State<MemoDetail> {
+  bool? _markdownOverride;
+
+  AppController get app => widget.app;
+  Memo get memo => widget.memo;
+  VoidCallback get onEdit => widget.onEdit;
+  VoidCallback get onToggle => widget.onToggle;
+  VoidCallback get onDelete => widget.onDelete;
+  VoidCallback get onRestore => widget.onRestore;
+  VoidCallback get onStopRepeat => widget.onStopRepeat;
+  VoidCallback get onPurge => widget.onPurge;
+  VoidCallback? get onBackToDates => widget.onBackToDates;
+
+  bool get _renderMarkdown => _markdownOverride ?? app.markdownEnabled;
+
+  @override
+  void didUpdateWidget(covariant MemoDetail oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.memo.id != widget.memo.id) {
+      _markdownOverride = null;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -114,6 +142,20 @@ class MemoDetail extends StatelessWidget {
                               ),
                             ),
                           ),
+                          if (memo.body.isNotEmpty)
+                            IconButton(
+                              key: const Key('toggle-markdown-raw'),
+                              tooltip: _renderMarkdown ? '查看原文' : 'Markdown 视图',
+                              icon: Icon(
+                                _renderMarkdown
+                                    ? Icons.code_rounded
+                                    : Icons.article_outlined,
+                                size: 20,
+                              ),
+                              onPressed: () => setState(
+                                () => _markdownOverride = !_renderMarkdown,
+                              ),
+                            ),
                           IconButton(
                             tooltip: '修改历史',
                             icon: const Icon(Icons.history, size: 20),
@@ -133,15 +175,34 @@ class MemoDetail extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 20),
-                      SelectableText(
-                        memo.body.isEmpty ? '未填写正文' : memo.body,
-                        key: const Key('detail-body'),
-                        style: TextStyle(
-                          fontSize: 16,
-                          height: 1.8,
-                          color: textColor,
+                      if (memo.body.isEmpty)
+                        SelectableText(
+                          '未填写正文',
+                          key: const Key('detail-body'),
+                          style: TextStyle(
+                            fontSize: 16,
+                            height: 1.8,
+                            color: textColor,
+                          ),
+                        )
+                      else if (_renderMarkdown)
+                        KeyedSubtree(
+                          key: const Key('detail-body'),
+                          child: XingjiMarkdownView(
+                            data: memo.body,
+                            textColor: textColor,
+                          ),
+                        )
+                      else
+                        SelectableText(
+                          memo.body,
+                          key: const Key('detail-body'),
+                          style: TextStyle(
+                            fontSize: 16,
+                            height: 1.8,
+                            color: textColor,
+                          ),
                         ),
-                      ),
                       MemoImages(app: app, memoId: memo.id),
                       const SizedBox(height: 28),
                       Container(

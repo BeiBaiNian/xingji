@@ -26,7 +26,7 @@ class _MobileWorkspaceState extends State<MobileWorkspace>
   AppController get app => widget.app;
   final search = TextEditingController();
   int tab = 0;
-  String? editing, notice;
+  String? editing, creatingId, notice;
   bool working = false;
   Future<void> lifecycle = Future.value();
 
@@ -94,6 +94,7 @@ class _MobileWorkspaceState extends State<MobileWorkspace>
     if (mounted) {
       setState(() {
         editing = memo.id;
+        creatingId = memo.id;
         notice = null;
       });
     }
@@ -103,6 +104,7 @@ class _MobileWorkspaceState extends State<MobileWorkspace>
     if (!mounted) return;
     setState(() {
       editing = null;
+      creatingId = null;
     });
     if (app.selectedId != null) {
       app.select(null);
@@ -118,6 +120,7 @@ class _MobileWorkspaceState extends State<MobileWorkspace>
     setState(() {
       tab = 0;
       editing = null;
+      creatingId = null;
       notice = '已保存';
     });
     app.navigate('all');
@@ -127,6 +130,7 @@ class _MobileWorkspaceState extends State<MobileWorkspace>
     if (!mounted) return;
     setState(() {
       editing = null;
+      creatingId = null;
       tab = filter == 'date' ? 2 : 1;
       notice = null;
     });
@@ -137,6 +141,7 @@ class _MobileWorkspaceState extends State<MobileWorkspace>
     if (!mounted) return;
     setState(() {
       editing = null;
+      creatingId = null;
       tab = value;
     });
     app.setSearch('');
@@ -144,7 +149,12 @@ class _MobileWorkspaceState extends State<MobileWorkspace>
   });
   Future<void> select(String id) => action(() async {
     await app.flushEditor?.call();
-    if (mounted) setState(() => editing = null);
+    if (mounted) {
+      setState(() {
+        editing = null;
+        creatingId = null;
+      });
+    }
     app.select(id);
   });
   Future<void> remove(Memo memo, {bool permanent = false}) => action(() async {
@@ -319,14 +329,17 @@ class _MobileWorkspaceState extends State<MobileWorkspace>
                                   key: ValueKey('mobile-edit-${memo.id}'),
                                   app: app,
                                   memo: memo,
+                                  isNew: creatingId == memo.id,
                                   onSaved: saved,
                                 )
                               : MemoDetail(
                                   key: ValueKey('mobile-detail-${memo.id}'),
                                   app: app,
                                   memo: memo,
-                                  onEdit: () =>
-                                      setState(() => editing = memo.id),
+                                  onEdit: () => setState(() {
+                                    editing = memo.id;
+                                    creatingId = null;
+                                  }),
                                   onToggle: () =>
                                       action(() => app.toggleDone(memo)),
                                   onDelete: () => remove(memo),

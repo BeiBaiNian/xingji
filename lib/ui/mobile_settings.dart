@@ -493,6 +493,33 @@ class _MobileSettingsState extends State<MobileSettings> {
                   child: const Text('复制资料库 ID'),
                 ),
               ]),
+              section('编辑与偏好', Icons.edit_note_rounded, [
+                SwitchListTile.adaptive(
+                  key: const Key('setting-markdown-enabled'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('默认使用 Markdown 渲染正文'),
+                  subtitle: const Text('详情页与历史预览默认识别 Markdown，不加载外部网络图片'),
+                  value: app.markdownEnabled,
+                  onChanged: busy
+                      ? null
+                      : (v) =>
+                            action(() => app.setting('markdown_enabled', v)),
+                ),
+                SwitchListTile.adaptive(
+                  key: const Key('setting-prompt-reminder-on-save'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('新建未设提醒时保存前提示'),
+                  subtitle: const Text('仅新建备忘录未设提醒点击保存时轻提示'),
+                  value: app.promptReminderOnNewSave,
+                  onChanged: busy
+                      ? null
+                      : (v) => action(
+                          () => app.setting('prompt_reminder_on_new_save', v),
+                        ),
+                ),
+                const SizedBox(height: 8),
+                MaxImagesPerMemoControl(app: app),
+              ]),
               section('外观与资料', Icons.info_outline, [
                 SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,

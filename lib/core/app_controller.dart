@@ -60,6 +60,13 @@ class AppController extends ChangeNotifier {
   bool get startup => store.getMeta('startup') == 'true';
   bool get backgroundSync => store.getMeta('background_sync') != 'false';
   bool get alarmReminders => store.getMeta('alarm_reminders') == 'true';
+  bool get markdownEnabled => store.getMeta('markdown_enabled') != 'false';
+  bool get promptReminderOnNewSave =>
+      store.getMeta('prompt_reminder_on_new_save') != 'false';
+  int get maxImagesPerMemo => ImageAttachment.clampMaxPerMemo(
+    int.tryParse(store.getMeta('max_images_per_memo') ?? '') ??
+        ImageAttachment.defaultMaxPerMemo,
+  );
   bool get hasForceAlarmMemos => memos.any(
     (m) => m.forceAlarm && !m.done && !m.deleted && m.dueAt != null,
   );
@@ -523,7 +530,12 @@ class AppController extends ChangeNotifier {
       processed.jpeg.length,
     );
     final link = crypto.linkImage(memoId, image);
-    store.addImage(link, crypto.encryptImage(image, processed.jpeg), operation);
+    store.addImage(
+      link,
+      crypto.encryptImage(image, processed.jpeg),
+      operation,
+      maxPerMemo: maxImagesPerMemo,
+    );
     notifyListeners();
   }
 
@@ -805,7 +817,15 @@ class AppController extends ChangeNotifier {
     store.setMeta(key, value.toString());
     if (key == 'background_sync') await updateBackground();
     notifyListeners();
-    await schedule(force: true);
+    if (key != 'markdown_enabled' && key != 'prompt_reminder_on_new_save') {
+      await schedule(force: true);
+    }
+  }
+
+  void setMaxImagesPerMemo(int value) {
+    final clamped = ImageAttachment.clampMaxPerMemo(value);
+    store.setMeta('max_images_per_memo', '$clamped');
+    notifyListeners();
   }
 
   String exportBackup() =>

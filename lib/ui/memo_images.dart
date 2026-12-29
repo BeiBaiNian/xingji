@@ -7,6 +7,7 @@ import '../core/app_controller.dart';
 import '../core/image_attachment.dart';
 import '../platform/device_services.dart';
 import '../platform/image_processing.dart';
+import 'theme.dart';
 
 class MemoImages extends StatefulWidget {
   const MemoImages({
@@ -40,8 +41,9 @@ class MemoImagesState extends State<MemoImages> {
   Future<void> _add({required bool paste, VoidCallback? onEmpty}) async {
     final id = widget.memoId;
     if (busy || !editable || !current(id)) return;
-    if (widget.app.store.imageLinks(id).length >= ImageAttachment.maxPerMemo) {
-      setState(() => error = ImageAttachment.countLimitMessage);
+    final limit = widget.app.maxImagesPerMemo;
+    if (widget.app.store.imageLinks(id).length >= limit) {
+      setState(() => error = ImageAttachment.countLimitMessageFor(limit));
       return;
     }
     setState(() {
@@ -172,7 +174,16 @@ class MemoImagesState extends State<MemoImages> {
     if (!widget.app.unlocked) return const SizedBox.shrink();
     final links = widget.app.store.imageLinks(widget.memoId);
     if (!editable && links.isEmpty) return const SizedBox.shrink();
-    final canAdd = !busy && links.length < ImageAttachment.maxPerMemo;
+    final maxImages = widget.app.maxImagesPerMemo;
+    final overLimit = links.length > maxImages;
+    final canAdd = !busy && links.length < maxImages;
+    final muted =
+        Theme.of(context).extension<XingjiColors>()?.muted ??
+        Theme.of(context).colorScheme.onSurfaceVariant;
+    final isWindows = Theme.of(context).platform == TargetPlatform.windows;
+    final infoTip = isWindows
+        ? '复制图片后，在标题或正文按 Ctrl+V 添加；图片仅保存在本机，未纳入同步、备份和修改历史，单库上限 500 MiB，单条上限可在设置中调整。'
+        : '图片仅保存在本机，未纳入同步、备份和修改历史，单库上限 500 MiB，单条上限可在设置中调整。';
     return Padding(
       padding: const EdgeInsets.only(top: 14),
       child: Column(
@@ -183,13 +194,28 @@ class MemoImagesState extends State<MemoImages> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text(
-                '本机图片 ${links.length}/${ImageAttachment.maxPerMemo}',
-                style: Theme.of(context).textTheme.labelLarge,
+                '本机图片 ${links.length}/$maxImages',
+                style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                  color: overLimit
+                      ? Theme.of(context).colorScheme.error
+                      : null,
+                ),
               ),
-              if (editable &&
-                  Theme.of(context).platform == TargetPlatform.windows)
-                const Text('复制图片后，在标题或正文按 Ctrl+V 添加')
-              else if (editable) ...[
+              if (editable)
+                Tooltip(
+                  key: const Key('memo-images-info'),
+                  message: infoTip,
+                  child: Icon(Icons.info_outline, size: 15, color: muted),
+                ),
+              if (overLimit && editable)
+                Text(
+                  '已超出当前上限，已有图片保留但暂不可新增',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                ),
+              if (editable && !isWindows) ...[
                 TextButton.icon(
                   onPressed: canAdd ? () => _add(paste: false) : null,
                   icon: const Icon(
@@ -206,11 +232,6 @@ class MemoImagesState extends State<MemoImages> {
               ],
             ],
           ),
-          if (editable)
-            Text(
-              '图片仅保存在此设备，未纳入同步、备份和修改历史。',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
           if (busy) const Text('正在添加图片…'),
           if (error != null)
             Text(

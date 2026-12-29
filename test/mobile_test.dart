@@ -103,6 +103,9 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.tap(find.byKey(const Key('save-and-return')));
     await tester.pumpAndSettle();
+    expect(find.byKey(const Key('new-memo-reminder-dialog')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('prompt-save-without-reminder')));
+    await tester.pumpAndSettle();
     expect(find.text('已保存'), findsOneWidget);
     final memo = app.memos.single;
     expect(memo.body, '正文在系统返回时也会保存');

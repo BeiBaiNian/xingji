@@ -12,8 +12,14 @@ class ImageAttachment {
   final String id, originId;
   final int width, height, byteLength;
   static const mimeType = 'image/jpeg';
-  static const maxPerMemo = 9;
-  static const countLimitMessage = '每条备忘录最多添加 $maxPerMemo 张图片';
+  static const defaultMaxPerMemo = 9;
+  static const minMaxPerMemo = 1;
+  static const hardMaxPerMemo = 50;
+  static const maxPerMemo = defaultMaxPerMemo;
+  static int clampMaxPerMemo(int value) =>
+      value.clamp(minMaxPerMemo, hardMaxPerMemo);
+  static String countLimitMessageFor(int limit) => '每条备忘录最多添加 $limit 张图片';
+  static const countLimitMessage = '每条备忘录最多添加 $defaultMaxPerMemo 张图片';
   static const maxInputBytes = 32 * 1024 * 1024;
   static const maxEdge = 2048;
   static const maxBytes = 8 * 1024 * 1024;

@@ -411,16 +411,18 @@ class LocalStore {
   void addImage(
     MemoImageLink link,
     List<ImageChunk> chunks,
-    String expectedOperation,
-  ) => transaction(() {
+    String expectedOperation, {
+    int maxPerMemo = ImageAttachment.defaultMaxPerMemo,
+  }) => transaction(() {
     _checkImageMemo(link.memoId, expectedOperation);
     final image = link.image;
     image.validate();
     if (chunks.length != image.chunkCount) {
       throw const FormatException('图片分块不完整');
     }
-    if (imageLinks(link.memoId).length >= ImageAttachment.maxPerMemo) {
-      throw const FormatException(ImageAttachment.countLimitMessage);
+    final limit = ImageAttachment.clampMaxPerMemo(maxPerMemo);
+    if (imageLinks(link.memoId).length >= limit) {
+      throw FormatException(ImageAttachment.countLimitMessageFor(limit));
     }
     final used =
         db

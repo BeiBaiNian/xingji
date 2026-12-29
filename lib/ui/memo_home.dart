@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../core/markdown_preview.dart';
 import '../core/models.dart';
 import '../core/today_agenda.dart';
 import 'memo_actions.dart';
@@ -402,7 +403,7 @@ class _AgendaCard extends StatelessWidget {
                       if (memo.body.trim().isNotEmpty) ...[
                         const SizedBox(height: 4),
                         Text(
-                          memo.body.trim().replaceAll('\n', ' '),
+                          stripMarkdownPreview(memo.body),
                           maxLines: compact ? 1 : 2,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(

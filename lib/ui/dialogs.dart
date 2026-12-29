@@ -5,9 +5,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/app_controller.dart';
+import '../core/image_attachment.dart';
+import '../core/markdown_preview.dart';
 import '../core/models.dart';
 import '../core/sync_engine.dart';
 import '../platform/device_services.dart';
+import 'markdown_view.dart';
 import 'memo_actions.dart';
 import 'theme.dart';
 
@@ -464,7 +467,7 @@ Future<void> showHistory(
                               overflow: TextOverflow.ellipsis,
                             ),
                             Text(
-                              '${dateLabel(version.updatedAt, full: true)}\n${version.body}',
+                              '${dateLabel(version.updatedAt, full: true)}\n${stripMarkdownPreview(version.body)}',
                               maxLines: 3,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -543,7 +546,12 @@ Future<bool> previewHistoryVersion(
                     style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 8),
-                  SelectableText(version.body.isEmpty ? '未填写正文' : version.body),
+                  if (version.body.isEmpty)
+                    const SelectableText('未填写正文')
+                  else if (app.markdownEnabled)
+                    XingjiMarkdownView(data: version.body, baseFontSize: 14.5)
+                  else
+                    SelectableText(version.body),
                   for (final item in version.checklist)
                     Text('${item.done ? '☑' : '☐'} ${item.text}'),
                   const Divider(),
@@ -697,7 +705,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
         width: 780,
         height: 650,
         child: DefaultTabController(
-          length: 4,
+          length: 5,
           child: Column(
             children: [
               Padding(
@@ -726,6 +734,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                   Tab(text: '数据库连接'),
                   Tab(text: '安全与备份'),
                   Tab(text: '通知与启动'),
+                  Tab(text: '编辑偏好'),
                   Tab(text: '诊断'),
                 ],
               ),
@@ -1049,6 +1058,51 @@ class _SettingsDialogState extends State<SettingsDialog> {
                       ),
                     ]),
                     tab([
+                      title('正文与排版'),
+                      SwitchListTile.adaptive(
+                        key: const Key('setting-markdown-enabled'),
+                        contentPadding: EdgeInsets.zero,
+                        value: app.markdownEnabled,
+                        onChanged: busy
+                            ? null
+                            : (v) => action(
+                                () => app.setting('markdown_enabled', v),
+                              ),
+                        title: Text('默认使用 Markdown 渲染正文'),
+                        subtitle: Text(
+                          '详情页、历史预览和编辑语法高亮默认按 Markdown 识别，不加载外部网络图片。',
+                          style: TextStyle(
+                            color: colorsOf(context).muted,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                      title('新建提醒防遗漏'),
+                      SwitchListTile.adaptive(
+                        key: const Key('setting-prompt-reminder-on-save'),
+                        contentPadding: EdgeInsets.zero,
+                        value: app.promptReminderOnNewSave,
+                        onChanged: busy
+                            ? null
+                            : (v) => action(
+                                () => app.setting(
+                                  'prompt_reminder_on_new_save',
+                                  v,
+                                ),
+                              ),
+                        title: Text('新建备忘录未设提醒时保存前提示'),
+                        subtitle: Text(
+                          '仅在新建备忘录且未填写提醒时间、点击“保存并返回”时弹出轻量确认；编辑已有备忘录不会打扰。',
+                          style: TextStyle(
+                            color: colorsOf(context).muted,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                      title('本机图片上限'),
+                      MaxImagesPerMemoControl(app: app),
+                    ]),
+                    tab([
                       title('星记 ${appBuildName ?? '0.5.2'} · Windows'),
                       info('本地资料目录', app.dataDirectory, copy: true),
                       info('设备 ID', app.store.deviceId, copy: true),
@@ -1103,4 +1157,112 @@ class _SettingsDialogState extends State<SettingsDialog> {
       ),
     ),
   );
+}
+
+class MaxImagesPerMemoControl extends StatefulWidget {
+  const MaxImagesPerMemoControl({super.key, required this.app});
+  final AppController app;
+
+  @override
+  State<MaxImagesPerMemoControl> createState() =>
+      _MaxImagesPerMemoControlState();
+}
+
+class _MaxImagesPerMemoControlState extends State<MaxImagesPerMemoControl> {
+  static const _presets = [9, 18, 30, 50];
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(
+      text: '${widget.app.maxImagesPerMemo}',
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant MaxImagesPerMemoControl oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final current = '${widget.app.maxImagesPerMemo}';
+    if (_controller.text != current) {
+      _controller.text = current;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _apply(int raw) {
+    final clamped = ImageAttachment.clampMaxPerMemo(raw);
+    widget.app.setMaxImagesPerMemo(clamped);
+    _controller.text = '$clamped';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = colorsOf(context);
+    final current = widget.app.maxImagesPerMemo;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '每条备忘录最多添加图片数（当前 $current 张，可设 ${ImageAttachment.minMaxPerMemo}–${ImageAttachment.hardMaxPerMemo}）',
+          style: const TextStyle(fontSize: 13),
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final preset in _presets)
+              ChoiceChip(
+                key: ValueKey('max-images-preset-$preset'),
+                label: Text('$preset 张'),
+                selected: current == preset,
+                onSelected: (_) => _apply(preset),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            SizedBox(
+              width: 110,
+              child: TextField(
+                key: const Key('max-images-input'),
+                controller: _controller,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: const InputDecoration(
+                  labelText: '自定义数量',
+                  isDense: true,
+                ),
+                onSubmitted: (value) {
+                  final parsed = int.tryParse(value.trim());
+                  if (parsed != null) _apply(parsed);
+                },
+              ),
+            ),
+            const SizedBox(width: 10),
+            OutlinedButton(
+              key: const Key('max-images-apply'),
+              onPressed: () {
+                final parsed = int.tryParse(_controller.text.trim());
+                _apply(parsed ?? current);
+              },
+              child: const Text('应用'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text(
+          '单库总图片容量上限仍为 500 MiB；调低上限不会删除已有图片。',
+          style: TextStyle(color: c.muted, fontSize: 12),
+        ),
+      ],
+    );
+  }
 }
