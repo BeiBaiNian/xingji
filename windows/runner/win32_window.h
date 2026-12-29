@@ -90,6 +90,18 @@ class Win32Window {
   // Update the window frame's theme to match the system theme.
   static void UpdateTheme(HWND const window);
 
+  // Enables Windows 11 rounded corners and 1px top DWM frame shadow.
+  static void ApplyFramelessChrome(HWND const window);
+
+  // Subclass proc on |child_content_| so top/corner resize strips pass
+  // WM_NCHITTEST through to the parent window.
+  static LRESULT CALLBACK ChildContentSubclassProc(HWND hwnd,
+                                                   UINT message,
+                                                   WPARAM wparam,
+                                                   LPARAM lparam,
+                                                   UINT_PTR subclass_id,
+                                                   DWORD_PTR ref_data) noexcept;
+
   bool quit_on_close_ = false;
 
   // window handle for top level window.

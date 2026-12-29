@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../core/app_controller.dart';
 import '../core/models.dart';
 import '../core/sync_engine.dart';
+import 'desktop_title_bar.dart';
 import 'dialogs.dart';
 import 'memo_actions.dart';
 import 'memo_detail.dart';
@@ -173,73 +174,77 @@ class _WorkspaceState extends State<Workspace> {
           body: AppAmbient(
             child: Column(
               children: [
-                Container(
-                  height: 68,
-                  padding: const EdgeInsets.symmetric(horizontal: 22),
-                  decoration: BoxDecoration(
-                    color: c.panel.withValues(alpha: .82),
-                    border: Border(
-                      bottom: BorderSide(color: c.line.withValues(alpha: .72)),
+                DesktopTitleBar(
+                  app: app,
+                  status: StatusDot(
+                    app.sync.status,
+                    color: app.sync.hasError ? c.danger : c.cyan,
+                    compact: true,
+                  ),
+                  actions: [
+                    IconButton(
+                      tooltip: '返回默认页',
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints(
+                        minWidth: 34,
+                        minHeight: 34,
+                      ),
+                      onPressed: () => action(() async {
+                        await app.flushEditor?.call();
+                        home();
+                      }),
+                      icon: const Icon(Icons.home_outlined, size: 19),
                     ),
-                  ),
-                  child: Row(
-                    children: [
-                      const StarMark(size: 38),
-                      const SizedBox(width: 12),
-                      const Text(
-                        '星记',
-                        style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: -.3,
-                        ),
+                    IconButton(
+                      tooltip: '立即同步',
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints(
+                        minWidth: 34,
+                        minHeight: 34,
                       ),
-                      const SizedBox(width: 20),
-                      Expanded(
-                        child: StatusDot(
-                          app.sync.status,
-                          color: app.sync.hasError ? c.danger : c.cyan,
-                        ),
+                      onPressed: app.sync.config == null ? null : app.sync.sync,
+                      icon: const Icon(Icons.sync_rounded, size: 19),
+                    ),
+                    TextButton.icon(
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(0, 32),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       ),
-                      IconButton(
-                        tooltip: '返回默认页',
-                        onPressed: () => action(() async {
-                          await app.flushEditor?.call();
-                          home();
-                        }),
-                        icon: const Icon(Icons.home_outlined, size: 22),
+                      onPressed: app.toggleTheme,
+                      icon: Icon(
+                        app.darkMode
+                            ? Icons.light_mode_outlined
+                            : Icons.dark_mode_outlined,
+                        size: 16,
                       ),
-                      IconButton(
-                        tooltip: '立即同步',
-                        onPressed: app.sync.config == null
-                            ? null
-                            : app.sync.sync,
-                        icon: const Icon(Icons.sync_rounded, size: 21),
+                      label: Text(
+                        app.darkMode ? '浅色' : '深色',
+                        style: const TextStyle(fontSize: 12),
                       ),
-                      TextButton.icon(
-                        onPressed: app.toggleTheme,
-                        icon: Icon(
-                          app.darkMode
-                              ? Icons.light_mode_outlined
-                              : Icons.dark_mode_outlined,
-                          size: 18,
-                        ),
-                        label: Text(app.darkMode ? '浅色' : '深色'),
+                    ),
+                    IconButton(
+                      tooltip: '设置',
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints(
+                        minWidth: 34,
+                        minHeight: 34,
                       ),
-                      IconButton(
-                        tooltip: '设置',
-                        onPressed: () => settingsDialog(context, app),
-                        icon: const Icon(Icons.settings_outlined, size: 21),
+                      onPressed: () => settingsDialog(context, app),
+                      icon: const Icon(Icons.settings_outlined, size: 19),
+                    ),
+                    IconButton(
+                      tooltip: '锁定',
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints(
+                        minWidth: 34,
+                        minHeight: 34,
                       ),
-                      IconButton(
-                        tooltip: '锁定',
-                        onPressed: () => action(app.lock),
-                        icon: const Icon(Icons.lock_outline_rounded, size: 20),
-                      ),
-                    ],
-                  ),
+                      onPressed: () => action(app.lock),
+                      icon: const Icon(Icons.lock_outline_rounded, size: 18),
+                    ),
+                  ],
                 ),
-                const Divider(),
                 if (app.message != null && app.message != 'new')
                   MaterialBanner(
                     content: Text(app.message!),

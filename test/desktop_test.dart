@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:timezone/data/latest.dart' as timezone_data;
@@ -9,6 +10,8 @@ import 'package:xingji/core/models.dart';
 import 'package:xingji/core/vault_crypto.dart';
 import 'package:xingji/platform/desktop_service.dart';
 import 'package:xingji/platform/device_services.dart';
+import 'package:xingji/ui/desktop_title_bar.dart';
+import 'package:xingji/ui/onboarding.dart';
 import 'package:xingji/ui/theme.dart';
 
 void main() {
@@ -389,5 +392,114 @@ void main() {
     systemClipboard = '用户刚复制的普通链接';
     await Future<void>.delayed(const Duration(milliseconds: 80));
     expect(systemClipboard, '用户刚复制的普通链接');
+  });
+
+  testWidgets('DesktopTitleBar 转发窗口三键、拖拽双击，并响应最大化与失焦状态同步', (tester) async {
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(DesktopService.channel, (call) async {
+      calls.add(call.method);
+      return switch (call.method) {
+        'initialize' => {
+          'allowed': true,
+          'hotkey': true,
+          'activation': '',
+          'maximized': false,
+          'active': true,
+        },
+        _ => null,
+      };
+    });
+    await tester.runAsync(() => app.desktop.initialize());
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 760);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      AnimatedBuilder(
+        animation: app,
+        builder: (context, _) => MaterialApp(
+          theme: xingjiTheme(dark: app.darkMode),
+          home: Scaffold(
+            body: Column(
+              children: [
+                DesktopTitleBar(app: app),
+                const Expanded(child: SizedBox.shrink()),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip('最小化'), findsOneWidget);
+    expect(find.byTooltip('最大化'), findsOneWidget);
+    expect(find.byTooltip('关闭'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('window-minimize')));
+    await tester.tap(find.byKey(const Key('window-maximize')));
+    await tester.tap(find.byKey(const Key('window-close')));
+    await tester.pump();
+    expect(
+      calls,
+      containsAllInOrder([
+        'windowMinimize',
+        'windowToggleMaximize',
+        'windowClose',
+      ]),
+    );
+
+    // Drag on title bar drag area calls windowStartDrag.
+    calls.clear();
+    await tester.drag(
+      find.byKey(const Key('desktop-title-drag-area')),
+      const Offset(40, 0),
+    );
+    await tester.pump();
+    expect(calls, contains('windowStartDrag'));
+
+    // Simulate native windowState push (maximized + inactive).
+    await messenger.handlePlatformMessage(
+      DesktopService.channel.name,
+      const StandardMethodCodec().encodeMethodCall(
+        const MethodCall('windowState', {'maximized': true, 'active': false}),
+      ),
+      (_) {},
+    );
+    await tester.pumpAndSettle();
+    expect(app.desktop.windowMaximized, true);
+    expect(app.desktop.windowActive, false);
+    expect(find.byTooltip('还原'), findsOneWidget);
+    final opacity = tester.widget<AnimatedOpacity>(
+      find.descendant(
+        of: find.byKey(const Key('desktop-title-bar')),
+        matching: find.byType(AnimatedOpacity),
+      ),
+    );
+    expect(opacity.opacity, closeTo(0.65, 0.01));
+
+    // VaultGate on desktop uses DesktopTitleBar instead of duplicate AppBar.
+    var locked = false;
+    app.lock().then((_) => locked = true);
+    for (var i = 0; i < 50 && !locked; i++) {
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+    }
+    expect(locked, true);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: xingjiTheme(),
+        home: VaultGate(app: app),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('desktop-title-bar')), findsOneWidget);
+    expect(find.byType(AppBar), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
   });
 }

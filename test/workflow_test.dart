@@ -127,7 +127,7 @@ void main() {
 
   testWidgets('桌面顶栏操作与底部状态均位于窗口可视范围内', (tester) async {
     await mount(tester);
-    for (final tooltip in ['返回默认页', '立即同步', '设置', '锁定']) {
+    for (final tooltip in ['返回默认页', '立即同步', '设置', '锁定', '最小化', '最大化', '关闭']) {
       final finder = find.byTooltip(tooltip);
       expect(finder, findsOneWidget);
       final rect = tester.getRect(finder);

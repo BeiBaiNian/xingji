@@ -16,6 +16,8 @@ class DesktopService {
   static const channel = MethodChannel('xingji/desktop');
   void Function(String)? onEvent;
   bool ready = false, allowed = false, hotkey = false;
+  bool windowMaximized = false;
+  bool windowActive = true;
   bool exact = true;
   bool fullScreen = true;
   int alarmVolume = 0;
@@ -72,6 +74,12 @@ class DesktopService {
       if (call.method == 'clipboardImageChanged' &&
           defaultTargetPlatform == TargetPlatform.windows) {
         _clipboardHasImage = call.arguments as bool;
+      } else if (call.method == 'windowState' &&
+          call.arguments is Map<Object?, Object?>) {
+        final state = call.arguments as Map<Object?, Object?>;
+        windowMaximized = state['maximized'] == true;
+        windowActive = state['active'] != false;
+        onState();
       } else if (call.method == 'event') {
         onEvent?.call(call.arguments as String);
       }
@@ -85,6 +93,8 @@ class DesktopService {
       ))!;
       _readState(result);
       hotkey = result['hotkey'] == true;
+      windowMaximized = result['maximized'] == true;
+      windowActive = result['active'] != false;
       initialActivation = result['activation'] as String? ?? '';
       ready = true;
       _updateStatus(result);
@@ -468,6 +478,20 @@ class DesktopService {
 
   Future<void> hide() => channel.invokeMethod('hide');
   Future<void> exit() => channel.invokeMethod('exit');
+  Future<void> startWindowDrag() => _invokeWindowControl('windowStartDrag');
+  Future<void> minimizeWindow() => _invokeWindowControl('windowMinimize');
+  Future<void> toggleMaximizeWindow() =>
+      _invokeWindowControl('windowToggleMaximize');
+  Future<void> closeWindow() => _invokeWindowControl('windowClose');
+  Future<void> _invokeWindowControl(String method) async {
+    try {
+      await channel.invokeMethod<void>(method);
+    } on MissingPluginException {
+      // Non-Windows platforms or unit tests without native window handlers.
+    } catch (_) {
+      // Best-effort native window control.
+    }
+  }
   Future<void> setStartup(bool enabled) =>
       channel.invokeMethod('startup', {'enabled': enabled});
   Future<void> openNotificationSettings() =>

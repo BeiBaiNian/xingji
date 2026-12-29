@@ -240,8 +240,8 @@ DesktopBridge::DesktopBridge(HWND window, flutter::BinaryMessenger* messenger,
     const std::vector<std::string>& arguments) : window_(window) {
   winrt::init_apartment(winrt::apartment_type::single_threaded);
   SetPropW(window_, instance_property.c_str(), reinterpret_cast<HANDLE>(1));
-  BOOL dark = TRUE;
-  DwmSetWindowAttribute(window_, 20, &dark, sizeof(dark));
+  window_maximized_ = IsZoomed(window_) != FALSE;
+  window_active_ = GetForegroundWindow() == window_;
   for (const auto& arg : arguments) if (arg.rfind("xingji://", 0) == 0) initial_activation_ = arg;
   channel_ = std::make_unique<flutter::MethodChannel<EncodableValue>>(
     messenger, "xingji/desktop", &flutter::StandardMethodCodec::GetInstance());
@@ -279,6 +279,10 @@ DesktopBridge::DesktopBridge(HWND window, flutter::BinaryMessenger* messenger,
         response[EncodableValue("hotkey")] = EncodableValue(hotkey_registered_);
         // The tray icon can be added later when Explorer is not ready at login.
         response[EncodableValue("tray")] = EncodableValue(tray_added_);
+        window_maximized_ = IsZoomed(window_) != FALSE;
+        window_active_ = GetForegroundWindow() == window_;
+        response[EncodableValue("maximized")] = EncodableValue(window_maximized_);
+        response[EncodableValue("active")] = EncodableValue(window_active_);
         result->Success(EncodableValue(response));
       } else if (method == "clipboardImageStatus") {
         if (!clipboard_listening_) clipboard_listening_ = AddClipboardFormatListener(window_) != FALSE;
@@ -361,6 +365,21 @@ DesktopBridge::DesktopBridge(HWND window, flutter::BinaryMessenger* messenger,
       } else if (method == "hide") { ShowWindow(window_, SW_HIDE); result->Success();
       } else if (method == "exit") {
         quit_ = true; result->Success(); PostMessageW(window_, WM_CLOSE, 0, 0);
+      } else if (method == "windowStartDrag") {
+        ReleaseCapture();
+        SendMessageW(window_, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+        result->Success();
+      } else if (method == "windowMinimize") {
+        ShowWindow(window_, SW_MINIMIZE);
+        result->Success();
+      } else if (method == "windowToggleMaximize") {
+        ShowWindow(window_, IsZoomed(window_) ? SW_RESTORE : SW_MAXIMIZE);
+        result->Success();
+      } else if (method == "windowIsMaximized") {
+        result->Success(EncodableValue(IsZoomed(window_) != FALSE));
+      } else if (method == "windowClose") {
+        PostMessageW(window_, WM_CLOSE, 0, 0);
+        result->Success();
       } else if (method == "notificationSettings") {
         ShellExecuteW(window_, L"open", L"ms-settings:notifications", nullptr, nullptr, SW_SHOWNORMAL);
         result->Success();
@@ -464,6 +483,13 @@ void DesktopBridge::SetStartup(bool enabled) {
 }
 
 void DesktopBridge::Emit(const std::string& event) { channel_->InvokeMethod("event", std::make_unique<EncodableValue>(event)); }
+void DesktopBridge::EmitWindowState() {
+  if (!ready_) return;
+  EncodableMap state;
+  state[EncodableValue("maximized")] = EncodableValue(window_maximized_);
+  state[EncodableValue("active")] = EncodableValue(window_active_);
+  channel_->InvokeMethod("windowState", std::make_unique<EncodableValue>(state));
+}
 void DesktopBridge::Show() { ShowWindow(window_, SW_RESTORE); SetForegroundWindow(window_); }
 
 std::optional<LRESULT> DesktopBridge::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
@@ -476,6 +502,22 @@ std::optional<LRESULT> DesktopBridge::HandleMessage(UINT message, WPARAM wparam,
   if (message == WM_CLIPBOARDUPDATE && clipboard_listening_) {
     channel_->InvokeMethod("clipboardImageChanged", std::make_unique<EncodableValue>(ClipboardHasImage()));
     return 0;
+  }
+  if (message == WM_SIZE && (wparam == SIZE_MAXIMIZED || wparam == SIZE_RESTORED)) {
+    const bool maximized = (wparam == SIZE_MAXIMIZED);
+    if (maximized != window_maximized_) {
+      window_maximized_ = maximized;
+      EmitWindowState();
+    }
+    return std::nullopt;
+  }
+  if (message == WM_ACTIVATE) {
+    const bool active = LOWORD(wparam) != WA_INACTIVE;
+    if (active != window_active_) {
+      window_active_ = active;
+      EmitWindowState();
+    }
+    return std::nullopt;
   }
   if (message == WM_CLOSE && ready_ && !quit_) { Emit("exit"); return 0; }
   if (message == WM_COPYDATA) {

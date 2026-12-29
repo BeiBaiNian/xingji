@@ -19,6 +19,7 @@ class DesktopBridge {
   static void RemoveNotifications();
  private:
   void Emit(const std::string& event);
+  void EmitWindowState();
   void Show();
   void RegisterShell();
   bool AddTrayIcon();
@@ -30,6 +31,8 @@ class DesktopBridge {
   int tray_retries_ = 0;
   bool hotkey_registered_ = false;
   bool clipboard_listening_ = false;
+  bool window_maximized_ = false;
+  bool window_active_ = true;
   std::string initial_activation_;
   std::string diagnostic_stage_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;

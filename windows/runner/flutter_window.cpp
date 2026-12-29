@@ -1,7 +1,9 @@
 #include "flutter_window.h"
 
-#include <optional>
+#include <shellapi.h>
+
 #include <algorithm>
+#include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -59,6 +61,73 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   if (desktop_bridge_) {
     auto result = desktop_bridge_->HandleMessage(message, wparam, lparam);
     if (result) return *result;
+  }
+  if (message == WM_NCCALCSIZE && wparam == TRUE) {
+    auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam);
+    if (IsZoomed(hwnd)) {
+      HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+      MONITORINFO mi{};
+      mi.cbSize = sizeof(mi);
+      if (GetMonitorInfoW(monitor, &mi)) {
+        params->rgrc[0] = mi.rcWork;
+        // Preserve a 1px edge when the taskbar is auto-hidden on this monitor.
+        if (EqualRect(&mi.rcWork, &mi.rcMonitor)) {
+          APPBARDATA abd{};
+          abd.cbSize = sizeof(abd);
+          if ((SHAppBarMessage(ABM_GETSTATE, &abd) & ABS_AUTOHIDE) != 0 &&
+              SHAppBarMessage(ABM_GETTASKBARPOS, &abd) != 0) {
+            switch (abd.uEdge) {
+              case ABE_TOP:
+                params->rgrc[0].top += 1;
+                break;
+              case ABE_BOTTOM:
+                params->rgrc[0].bottom -= 1;
+                break;
+              case ABE_LEFT:
+                params->rgrc[0].left += 1;
+                break;
+              case ABE_RIGHT:
+                params->rgrc[0].right -= 1;
+                break;
+            }
+          }
+        }
+      }
+    } else {
+      // Keep native left/right/bottom resize borders and reclaim only the top
+      // caption bar into the client area for Flutter's DesktopTitleBar.
+      const UINT dpi = GetDpiForWindow(hwnd);
+      const int frame_x = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi);
+      const int frame_y = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi);
+      const int padded = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+      params->rgrc[0].left += frame_x + padded;
+      params->rgrc[0].right -= frame_x + padded;
+      params->rgrc[0].bottom -= frame_y + padded;
+    }
+    return 0;
+  }
+  if (message == WM_NCHITTEST && !IsZoomed(hwnd)) {
+    const LRESULT base = DefWindowProc(hwnd, message, wparam, lparam);
+    if (base == HTCLIENT) {
+      POINT pt = {static_cast<short>(LOWORD(lparam)),
+                  static_cast<short>(HIWORD(lparam))};
+      ScreenToClient(hwnd, &pt);
+      RECT client{};
+      GetClientRect(hwnd, &client);
+      const UINT dpi = GetDpiForWindow(hwnd);
+      const int border = MulDiv(6, static_cast<int>(dpi), 96);
+      const int corner = MulDiv(12, static_cast<int>(dpi), 96);
+      if (pt.y >= 0 && pt.y < border) {
+        if (pt.x < corner) return HTTOPLEFT;
+        if (pt.x >= client.right - corner) return HTTOPRIGHT;
+        return HTTOP;
+      }
+    }
+    return base;
+  }
+  if (message == WM_NCACTIVATE) {
+    // Prevent classic non-client caption repaint flash on focus transitions.
+    return DefWindowProc(hwnd, message, wparam, -1);
   }
   if (message == WM_GETMINMAXINFO) {
     auto* limits = reinterpret_cast<MINMAXINFO*>(lparam);

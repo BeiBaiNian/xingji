@@ -1,5 +1,6 @@
 #include "win32_window.h"
 
+#include <commctrl.h>
 #include <dwmapi.h>
 #include <flutter_windows.h>
 
@@ -15,6 +16,13 @@ namespace {
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
 #endif
+
+#ifndef DWMWA_WINDOW_CORNER_PREFERENCE
+#define DWMWA_WINDOW_CORNER_PREFERENCE 33
+#endif
+
+constexpr DWORD kWindowCornerRound = 2;
+constexpr UINT_PTR kChildHitTestSubclassId = 0x584A01;
 
 constexpr const wchar_t kWindowClassName[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
 
@@ -145,6 +153,7 @@ bool Win32Window::Create(const std::wstring& title,
   }
 
   UpdateTheme(window);
+  ApplyFramelessChrome(window);
 
   return OnCreate();
 }
@@ -222,6 +231,11 @@ Win32Window::MessageHandler(HWND hwnd,
 }
 
 void Win32Window::Destroy() {
+  if (child_content_) {
+    RemoveWindowSubclass(child_content_, ChildContentSubclassProc,
+                         kChildHitTestSubclassId);
+    child_content_ = nullptr;
+  }
   OnDestroy();
 
   if (window_handle_) {
@@ -239,8 +253,14 @@ Win32Window* Win32Window::GetThisFromHandle(HWND const window) noexcept {
 }
 
 void Win32Window::SetChildContent(HWND content) {
+  if (child_content_) {
+    RemoveWindowSubclass(child_content_, ChildContentSubclassProc,
+                         kChildHitTestSubclassId);
+  }
   child_content_ = content;
   SetParent(content, window_handle_);
+  SetWindowSubclass(content, ChildContentSubclassProc, kChildHitTestSubclassId,
+                    reinterpret_cast<DWORD_PTR>(window_handle_));
   RECT frame = GetClientArea();
 
   MoveWindow(content, frame.left, frame.top, frame.right - frame.left,
@@ -285,4 +305,38 @@ void Win32Window::UpdateTheme(HWND const window) {
     DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE,
                           &enable_dark_mode, sizeof(enable_dark_mode));
   }
+}
+
+void Win32Window::ApplyFramelessChrome(HWND const window) {
+  const DWORD corner_pref = kWindowCornerRound;
+  DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, &corner_pref,
+                        sizeof(corner_pref));
+  const MARGINS margins = {0, 0, 1, 0};
+  DwmExtendFrameIntoClientArea(window, &margins);
+  SetWindowPos(window, nullptr, 0, 0, 0, 0,
+               SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+                   SWP_NOOWNERZORDER);
+}
+
+LRESULT CALLBACK Win32Window::ChildContentSubclassProc(
+    HWND hwnd,
+    UINT message,
+    WPARAM wparam,
+    LPARAM lparam,
+    UINT_PTR subclass_id,
+    DWORD_PTR ref_data) noexcept {
+  if (message == WM_NCHITTEST) {
+    HWND parent = reinterpret_cast<HWND>(ref_data);
+    if (parent && !IsZoomed(parent)) {
+      POINT pt = {static_cast<short>(LOWORD(lparam)),
+                  static_cast<short>(HIWORD(lparam))};
+      ScreenToClient(parent, &pt);
+      const UINT dpi = GetDpiForWindow(parent);
+      const int top_border = MulDiv(6, static_cast<int>(dpi), 96);
+      if (pt.y >= 0 && pt.y < top_border) {
+        return HTTRANSPARENT;
+      }
+    }
+  }
+  return DefSubclassProc(hwnd, message, wparam, lparam);
 }

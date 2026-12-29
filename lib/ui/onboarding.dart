@@ -4,6 +4,7 @@ import '../core/app_controller.dart';
 import '../core/models.dart';
 import '../core/sync_engine.dart';
 import '../platform/device_services.dart';
+import 'desktop_title_bar.dart';
 import 'dialogs.dart';
 import 'theme.dart';
 
@@ -62,43 +63,68 @@ class _VaultGateState extends State<VaultGate> {
     }
   });
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: colorsOf(context).ink,
-    appBar: AppBar(
-      title: const Text('星记'),
-      backgroundColor: Colors.transparent,
-      shape: const Border(),
-      actions: [
-        TextButton.icon(
-          onPressed: app.toggleTheme,
-          icon: Icon(
-            app.darkMode ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
-          ),
-          label: Text(app.darkMode ? '浅色' : '深色'),
+  Widget build(BuildContext context) {
+    final mobile = DeviceServices.mobile;
+    final themeToggle = TextButton.icon(
+      style: TextButton.styleFrom(
+        minimumSize: const Size(0, 32),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      onPressed: app.toggleTheme,
+      icon: Icon(
+        app.darkMode ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+        size: 17,
+      ),
+      label: Text(
+        app.darkMode ? '浅色' : '深色',
+        style: const TextStyle(fontSize: 12),
+      ),
+    );
+    final panel = Center(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.all(
+          MediaQuery.sizeOf(context).width < 600 ? 12 : 28,
         ),
-      ],
-    ),
-    body: AppAmbient(
-      child: Center(
-        child: SingleChildScrollView(
-          padding: EdgeInsets.all(
-            MediaQuery.sizeOf(context).width < 600 ? 12 : 28,
-          ),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 470),
-            child: GlassPanel(
-              blur: true,
-              radius: 28,
-              padding: EdgeInsets.all(
-                MediaQuery.sizeOf(context).width < 600 ? 20 : 30,
-              ),
-              child: app.recoveryCode != null ? recoveryPanel() : loginPanel(),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 470),
+          child: GlassPanel(
+            blur: true,
+            radius: 28,
+            padding: EdgeInsets.all(
+              MediaQuery.sizeOf(context).width < 600 ? 20 : 30,
             ),
+            child: app.recoveryCode != null ? recoveryPanel() : loginPanel(),
           ),
         ),
       ),
-    ),
-  );
+    );
+    return Scaffold(
+      backgroundColor: colorsOf(context).ink,
+      appBar: mobile
+          ? AppBar(
+              title: const Text('星记'),
+              backgroundColor: Colors.transparent,
+              shape: const Border(),
+              actions: [themeToggle],
+            )
+          : null,
+      body: AppAmbient(
+        child: mobile
+            ? panel
+            : Column(
+                children: [
+                  DesktopTitleBar(
+                    app: app,
+                    transparent: true,
+                    actions: [themeToggle],
+                  ),
+                  Expanded(child: panel),
+                ],
+              ),
+      ),
+    );
+  }
 
   Widget recoveryPanel() => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
