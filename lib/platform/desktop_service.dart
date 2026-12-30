@@ -35,6 +35,10 @@ class DesktopService {
   int scheduledCount = 0;
   DateTime? lastRestoreAt;
   String lastRestoreAction = '';
+  bool guardRunning = false;
+  String guardLastError = '';
+  bool get guardServiceEnabled =>
+      Platform.isAndroid && store.getMeta('android_guard_service') == 'true';
   int registrationFailures = 0;
   int inexactSchedules = 0;
   DateTime? nextReminderAt;
@@ -100,7 +104,7 @@ class DesktopService {
     try {
       final result = (await channel.invokeMapMethod<String, dynamic>(
         'initialize',
-        {'daemon': daemonEnabled},
+        {'daemon': daemonEnabled, 'guard': guardServiceEnabled},
       ))!;
       _readState(result);
       hotkey = result['hotkey'] == true;
@@ -198,6 +202,8 @@ class DesktopService {
         ? DateTime.fromMillisecondsSinceEpoch(restoreAt)
         : null;
     lastRestoreAction = result['lastRestoreAction'] as String? ?? '';
+    guardRunning = result['guardRunning'] == true;
+    guardLastError = result['guardLastError'] as String? ?? '';
     final at = result['nextAt'] as int? ?? 0;
     nextReminderAt = at > 0 ? DateTime.fromMillisecondsSinceEpoch(at) : null;
     timedTest = Map<String, dynamic>.from(result['timedTest'] as Map? ?? {});
@@ -652,6 +658,23 @@ class DesktopService {
     await channel.invokeMethod('oemAutostartSettings');
     await refreshState();
   }
+
+  Future<void> setGuardService(bool enabled) async {
+    final result = await channel.invokeMapMethod<String, dynamic>(
+      'guardServiceSet',
+      {'enabled': enabled},
+    );
+    if (result != null) {
+      _readState(result);
+      _updateStatus(result);
+    } else {
+      guardRunning = false;
+    }
+    onState();
+  }
+
+  Future<void> guardChannelSettings() =>
+      channel.invokeMethod('guardChannelSettings');
 
   static ({
     String vendorKey,

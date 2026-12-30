@@ -144,16 +144,19 @@ class MobileBackgroundGuardPanel extends StatelessWidget {
       ),
     );
 
-    return Container(
+    return Padding(
       key: const Key('mobile-background-guard-card'),
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Material(
         color: c.raised,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: c.line),
-      ),
-      child: Column(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(color: c.line),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
@@ -264,12 +267,78 @@ class MobileBackgroundGuardPanel extends StatelessWidget {
             title: '跨端后台补同步',
             subtitle: syncSummary,
           ),
-          const SizedBox(height: 8),
+          const Divider(height: 20),
+          SwitchListTile.adaptive(
+            key: const Key('setting-android-guard-service'),
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            title: const Text(
+              '极轻后台常驻守护服务（可选）',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+            ),
+            subtitle: Text(
+              '默认关闭。开启后在通知栏底部挂一条静默状态通知（纯原生零界面进程、不接触主密码），可减轻国产机型杀后台带来的延迟。',
+              style: small,
+            ),
+            value: app.androidGuardService,
+            onChanged: busy
+                ? null
+                : (v) => action(() => app.setting('android_guard_service', v)),
+          ),
+          if (app.androidGuardService) ...[
+            const SizedBox(height: 4),
+            Row(
+              key: const Key('android-guard-service-status'),
+              children: [
+                Icon(
+                  Icons.circle,
+                  size: 8,
+                  color: d.guardRunning
+                      ? const Color(0xFF2E9F6B)
+                      : const Color(0xFFD97706),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    d.guardRunning
+                        ? '常驻守护运行中 · 纯原生静默护航（与系统闹钟双保险）'
+                        : '常驻守护未运行${d.guardLastError.isNotEmpty ? '（系统限制：${d.guardLastError}，系统闹钟仍照常生效）' : '，可点下方重试启动'}',
+                    style: small,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (!d.guardRunning)
+                  OutlinedButton(
+                    key: const Key('guard-restart-service'),
+                    onPressed: busy
+                        ? null
+                        : () => action(() => d.setGuardService(true)),
+                    child: const Text('重试启动守护'),
+                  ),
+                TextButton(
+                  key: const Key('guard-channel-settings'),
+                  onPressed: busy ? null : () => action(d.guardChannelSettings),
+                  child: const Text('调整常驻通知折叠/静音'),
+                ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 6),
           Text(
-            'Android 端由系统闹钟与开机恢复守护，无需常驻界面（0 MB 后台待机）；请勿在系统设置中对星记执行“强行停止”。',
+            app.androidGuardService
+                ? '按 Android 系统规范，常驻服务需保留通知栏常驻项；若在系统设置中手动“强行停止”，需再次打开星记恢复。'
+                : '默认由系统闹钟与开机恢复守护，无需常驻界面（0 MB 后台待机）；请勿在系统设置中对星记执行“强行停止”。',
             style: small,
           ),
         ],
+          ),
+        ),
       ),
     );
   }

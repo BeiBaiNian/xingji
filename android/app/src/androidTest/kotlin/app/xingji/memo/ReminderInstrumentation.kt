@@ -76,6 +76,7 @@ class ReminderInstrumentation : Instrumentation() {
             onMain {
                 Reminders.cancelTest(c)
                 AlarmPlaybackService.stop(c)
+                ReminderGuardService.setEnabled(c, false)
                 Reminders.replace(c, emptyList(), emptyList(), emptyList(), false)
             }
             waitUntil("service stopped") { AlarmPlaybackService.current() == null }
@@ -326,7 +327,12 @@ class ReminderInstrumentation : Instrumentation() {
                     val state = Reminders.state(c)
                     check((state["lastRestoreAt"] as Long) > 0L)
                     check(state["lastRestoreAction"] == "BOOT_COMPLETED")
+                    check(state["guardEnabled"] == false)
+                    check(state["guardRunning"] == false)
                 }
+                check(ReminderGuardService.summaryText(0, 0L, now).contains("暂无待发提醒"))
+                check(ReminderGuardService.summaryText(3, now + 60_000L, now).contains("共 3 项待提醒"))
+                check(ReminderGuardService.summaryText(2, now + 2 * 86_400_000L, now).contains("共 2 项待提醒"))
             }
             test("diagnostics_export_only_latest_ten_events_and_keep_private_summary") {
                 repeat(205) { ReminderDiagnostics.record(c, "fixture_event", "non-business-fixture", detail = "$it") }

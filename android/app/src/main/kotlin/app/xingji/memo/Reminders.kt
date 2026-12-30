@@ -62,9 +62,25 @@ object Reminders {
     private fun allowed(c: Context, channel: String = CHANNEL) = manager(c).areNotificationsEnabled() &&
         manager(c).getNotificationChannel(channel)?.importance != NotificationManager.IMPORTANCE_NONE
     private fun exact(c: Context) = Build.VERSION.SDK_INT < 31 || alarms(c).canScheduleExactAlarms()
+    @Synchronized fun scheduleSummary(c: Context): Pair<Int, Long> {
+        val schedules = read(c, "items")
+        val now = System.currentTimeMillis()
+        var count = 0
+        var nextAt = 0L
+        for (id in schedules.keys()) {
+            val at = schedules.getJSONObject(id).optLong("at")
+            if (at > now) {
+                count++
+                if (nextAt == 0L || at < nextAt) nextAt = at
+            }
+        }
+        return count to nextAt
+    }
+
     @Synchronized fun state(c: Context): Map<String, Any> {
         createChannel(c)
         AlarmPlaybackService.createChannels(c)
+        ReminderGuardService.createChannel(c)
         val schedules = read(c, "items")
         val registrations = read(c, "registrations")
         val now = System.currentTimeMillis()
@@ -90,6 +106,9 @@ object Reminders {
             "manufacturer" to Build.MANUFACTURER,
             "lastRestoreAt" to prefs(c).getLong("lastRestoreAt", 0L),
             "lastRestoreAction" to (prefs(c).getString("lastRestoreAction", "") ?: ""),
+            "guardEnabled" to ReminderGuardService.isEnabled(c),
+            "guardRunning" to ReminderGuardService.isRunning(),
+            "guardLastError" to ReminderGuardService.lastError(c),
             "delivered" to read(c, "delivered").keys().asSequence().toList(),
             "alarmVolume" to c.getSystemService(AudioManager::class.java).getStreamVolume(AudioManager.STREAM_ALARM))
     }
@@ -199,6 +218,7 @@ object Reminders {
         }
         store(c, "delivered", delivered)
         store(c, "tokens", tokens)
+        ReminderGuardService.refreshIfRunning(c)
     }
     fun launch(c: Context, id: String, uri: String): PendingIntent {
         val token = UUID.randomUUID().toString()
@@ -317,6 +337,7 @@ object Reminders {
             .put("count", if (same) previous!!.optInt("count") + 1 else 1))
         store(c, "requests", requests)
         show(c, item)
+        ReminderGuardService.refreshIfRunning(c)
     }
     @Synchronized fun scheduleTest(c: Context, systemClock: Boolean = true): Map<String, Any> {
         val id = ReminderDiagnostics.TIMED_TEST
@@ -341,6 +362,7 @@ object Reminders {
         }
         store(c, "timedTest", JSONObject())
         ReminderDiagnostics.record(c, "test_cancelled", id)
+        ReminderGuardService.refreshIfRunning(c)
     }
     @Synchronized fun snoozeAlarm(c: Context, source: JSONObject) {
         val id = source.getString("id")
@@ -353,6 +375,7 @@ object Reminders {
         val requests = read(c, "requests"); requests.remove(id); store(c, "requests", requests)
         ReminderDiagnostics.record(c, "snooze_scheduled", id, item.getLong("at"))
         schedule(c, item)
+        ReminderGuardService.refreshIfRunning(c)
     }
     @Synchronized fun restore(c: Context, action: String = "") {
         createChannel(c)
@@ -396,6 +419,7 @@ object Reminders {
             .putString("lastRestoreAction", shortAction)
             .commit()
         SyncJobService.configure(c, c.getSharedPreferences("xingji_device", Context.MODE_PRIVATE).getBoolean("background", false))
+        ReminderGuardService.sync(c, fromBoot = true)
     }
 }
 

@@ -592,4 +592,96 @@ void main() {
     expect(DesktopService.oemGuideFor('Google').vendorKey, 'generic');
     expect(DesktopService.oemGuideFor('').vendorKey, 'generic');
   });
+
+  testWidgets('可选极轻后台常驻守护服务默认关闭，开关可启停并展示状态、重试与通知频道入口', (tester) async {
+    final setCalls = <bool>[];
+    var channelCalls = 0;
+    var guardRunning = false;
+    var guardError = '';
+    Map<String, Object> statePayload() => {
+      'allowed': true,
+      'notificationsAllowed': true,
+      'screenOnAllowed': true,
+      'exact': true,
+      'batteryOptimized': false,
+      'manufacturer': 'Xiaomi',
+      'scheduled': 2,
+      'guardEnabled': app.androidGuardService,
+      'guardRunning': guardRunning,
+      'guardLastError': guardError,
+      'delivered': <String>[],
+    };
+    messenger.setMockMethodCallHandler(DesktopService.channel, (call) async {
+      switch (call.method) {
+        case 'guardServiceSet':
+          final enabled = (call.arguments as Map)['enabled'] == true;
+          setCalls.add(enabled);
+          guardRunning = enabled && guardError.isEmpty;
+          return statePayload();
+        case 'guardChannelSettings':
+          channelCalls++;
+          return null;
+        case 'notificationState':
+          return statePayload();
+        default:
+          return null;
+      }
+    });
+    expect(app.androidGuardService, false);
+    await app.desktop.refreshState();
+    await mount(tester, width: 320);
+    await tester.tap(find.byKey(const Key('mobile-settings')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('数据库与同步'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('系统提醒'));
+    await tester.pumpAndSettle();
+
+    final toggle = find.byKey(const Key('setting-android-guard-service'));
+    await tester.scrollUntilVisible(toggle, 200);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('android-guard-service-status')), findsNothing);
+
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(app.androidGuardService, true);
+    expect(setCalls, [true]);
+    expect(find.textContaining('常驻守护运行中'), findsOneWidget);
+
+    final channelBtn = find.byKey(const Key('guard-channel-settings'));
+    await tester.scrollUntilVisible(channelBtn, 200);
+    await tester.pumpAndSettle();
+    await tester.tap(channelBtn);
+    await tester.pumpAndSettle();
+    expect(channelCalls, 1);
+
+    // Simulate OEM/Android background FGS restriction -> shows error & retry button.
+    guardRunning = false;
+    guardError = 'ForegroundServiceStartNotAllowedException';
+    await app.desktop.refreshState();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('ForegroundServiceStartNotAllowedException'), findsOneWidget);
+    final retryBtn = find.byKey(const Key('guard-restart-service'));
+    expect(retryBtn, findsOneWidget);
+    guardError = '';
+    await tester.scrollUntilVisible(retryBtn, 200);
+    await tester.pumpAndSettle();
+    await tester.tap(retryBtn);
+    await tester.pumpAndSettle();
+    expect(setCalls, [true, true]);
+    expect(find.textContaining('常驻守护运行中'), findsOneWidget);
+
+    // Turn off guard service -> cleanly disables and hides status row.
+    await tester.scrollUntilVisible(toggle, -200);
+    await tester.pumpAndSettle();
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(app.androidGuardService, false);
+    expect(setCalls, [true, true, false]);
+    expect(find.byKey(const Key('android-guard-service-status')), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await finish(tester);
+  });
 }

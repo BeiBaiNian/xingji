@@ -162,6 +162,10 @@ class DeviceBridge(
                 when (call.method) {
                     "initialize" -> {
                         initialized = true
+                        val wantsGuard = call.argument<Boolean>("guard")
+                        if (wantsGuard != null) {
+                            ReminderGuardService.syncEnabled(context, wantsGuard, fromBackground = activity == null)
+                        }
                         val state = Reminders.state(context).toMutableMap()
                         state["activation"] = activation
                         activation = ""
@@ -223,6 +227,19 @@ class DeviceBridge(
                     }
                     "oemAutostartSettings" -> {
                         result.success(OemBackgroundSettings.openOemAutostartSettings(context, activity))
+                    }
+                    "guardServiceSet" -> {
+                        val enabled = call.argument<Boolean>("enabled") == true
+                        ReminderGuardService.setEnabled(context, enabled)
+                        result.success(Reminders.state(context))
+                    }
+                    "guardChannelSettings" -> {
+                        ReminderGuardService.createChannel(context)
+                        context.startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                            .putExtra(Settings.EXTRA_CHANNEL_ID, ReminderGuardService.CHANNEL)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        result.success(null)
                     }
                     "exactSettings" -> {
                         if (Build.VERSION.SDK_INT >= 31) activity?.startActivity(Intent(

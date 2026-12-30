@@ -59,6 +59,8 @@ class AppController extends ChangeNotifier {
   bool get quiet => store.getMeta('quiet') == 'true';
   bool get startup => store.getMeta('startup') != 'false';
   bool get reminderDaemon => store.getMeta('reminder_daemon') != 'false';
+  bool get androidGuardService =>
+      store.getMeta('android_guard_service') == 'true';
   bool get backgroundSync => store.getMeta('background_sync') != 'false';
   bool get alarmReminders => store.getMeta('alarm_reminders') == 'true';
   bool get markdownEnabled => store.getMeta('markdown_enabled') != 'false';
@@ -831,10 +833,14 @@ class AppController extends ChangeNotifier {
       await schedule(force: true);
       await desktop.refreshDaemon();
     }
+    if (key == 'android_guard_service') {
+      await desktop.setGuardService(value);
+    }
     notifyListeners();
     if (key != 'markdown_enabled' &&
         key != 'prompt_reminder_on_new_save' &&
-        key != 'reminder_daemon') {
+        key != 'reminder_daemon' &&
+        key != 'android_guard_service') {
       await schedule(force: true);
     }
   }
