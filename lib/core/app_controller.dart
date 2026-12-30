@@ -57,7 +57,8 @@ class AppController extends ChangeNotifier {
   bool get notificationsEnabled => store.getMeta('notifications') != 'false';
   bool get showTitles => store.getMeta('show_titles') == 'true';
   bool get quiet => store.getMeta('quiet') == 'true';
-  bool get startup => store.getMeta('startup') == 'true';
+  bool get startup => store.getMeta('startup') != 'false';
+  bool get reminderDaemon => store.getMeta('reminder_daemon') != 'false';
   bool get backgroundSync => store.getMeta('background_sync') != 'false';
   bool get alarmReminders => store.getMeta('alarm_reminders') == 'true';
   bool get markdownEnabled => store.getMeta('markdown_enabled') != 'false';
@@ -679,6 +680,7 @@ class AppController extends ChangeNotifier {
       await desktop.waitForPending();
       crypto.lock();
       _reminderTimer?.cancel();
+      await desktop.ensureDaemonOnExit();
       await desktop.exit();
       return;
     }
@@ -704,6 +706,10 @@ class AppController extends ChangeNotifier {
       return;
     }
     if (!event.startsWith('xingji://')) return;
+    if (event == 'xingji://new' || event.startsWith('xingji://new?')) {
+      await desktop.show();
+      return handleEvent('new');
+    }
     await desktop.show();
     if (!unlocked) {
       pendingActivation = event;
@@ -816,8 +822,19 @@ class AppController extends ChangeNotifier {
     if (key == 'startup') await desktop.setStartup(value);
     store.setMeta(key, value.toString());
     if (key == 'background_sync') await updateBackground();
+    if (key == 'reminder_daemon') {
+      if (!value) {
+        await desktop.stopDaemon();
+      } else {
+        desktop.resumeDaemon();
+      }
+      await schedule(force: true);
+      await desktop.refreshDaemon();
+    }
     notifyListeners();
-    if (key != 'markdown_enabled' && key != 'prompt_reminder_on_new_save') {
+    if (key != 'markdown_enabled' &&
+        key != 'prompt_reminder_on_new_save' &&
+        key != 'reminder_daemon') {
       await schedule(force: true);
     }
   }

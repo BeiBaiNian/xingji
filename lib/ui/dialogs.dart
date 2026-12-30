@@ -12,6 +12,7 @@ import '../core/sync_engine.dart';
 import '../platform/device_services.dart';
 import 'markdown_view.dart';
 import 'memo_actions.dart';
+import 'reminder_daemon_panel.dart';
 import 'theme.dart';
 
 Future<ConnectionConfig?> connectionDialog(
@@ -1041,16 +1042,21 @@ class _SettingsDialogState extends State<SettingsDialog> {
                         ],
                       ),
                       title('运行方式'),
+                      ReminderDaemonPanel(
+                        app: app,
+                        busy: busy,
+                        action: action,
+                      ),
                       SwitchListTile.adaptive(
                         contentPadding: EdgeInsets.zero,
                         value: app.startup,
                         onChanged: busy
                             ? null
                             : (v) => action(() => app.setting('startup', v)),
-                        title: Text('随 Windows 登录启动'),
+                        title: Text('随 Windows 登录自动启动后台提醒服务'),
                       ),
                       Text(
-                        '关闭窗口会保存并退出，释放内存。Ctrl+Shift+N 快速添加；Ctrl+S 保存；Ctrl+L 锁定。退出后已登记的计划通知仍由 Windows 管理。系统关机、免打扰或通知被禁用时可能延迟；重新运行后会补查逾期事项。',
+                        '后台提醒服务开启时，关闭窗口会保存、清除内存密钥并退出主界面，由约 3 MB 的后台程序继续准时提醒，登录 Windows 后自动驻留托盘。关闭后台服务则恢复旧行为：关闭窗口即退出，仅由 Windows 计划通知提醒。Ctrl+Shift+N 快速添加；Ctrl+S 保存；Ctrl+L 锁定。',
                         style: TextStyle(
                           color: colorsOf(context).muted,
                           fontSize: 12,

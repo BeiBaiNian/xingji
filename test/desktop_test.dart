@@ -73,6 +73,129 @@ void main() {
     messenger.setMockMethodCallHandler(DesktopService.channel, null);
   });
 
+  test('后台守护快照遵守标题隐私，守护在线时由其唯一投递并剔除已取消提醒', () async {
+    String? snapshot;
+    var daemonRunning = true;
+    messenger.setMockMethodCallHandler(DesktopService.channel, (call) async {
+      switch (call.method) {
+        case 'initialize':
+          return {'allowed': true, 'hotkey': true, 'activation': ''};
+        case 'notificationState':
+          return {'allowed': true, 'scheduled': 0, 'ids': [], 'delivered': []};
+        case 'replaceSchedules':
+          scheduledItems = (call.arguments as Map)['items'] as List;
+          return 0;
+        case 'daemonStatus':
+          return {'installed': true, 'running': daemonRunning, 'pid': 42};
+        case 'daemonSync':
+          snapshot = (call.arguments as Map)['json'] as String;
+          return {'installed': true, 'running': daemonRunning, 'pid': 42};
+        default:
+          return null;
+      }
+    });
+    final memo = Memo(
+      title: '机密合同标题',
+      body: '机密正文内容',
+      dueAt: DateTime.now().toUtc().add(const Duration(hours: 2)),
+    );
+    await app.save(memo);
+    await app.schedule(force: true);
+    var data = jsonDecode(snapshot!) as Map<String, dynamic>;
+    expect(data['schema_version'], 1);
+    expect(data['enabled'], true);
+    expect((data['items'] as List).length, 1);
+    expect(snapshot, isNot(contains('机密合同标题')));
+    expect(snapshot, isNot(contains('机密正文内容')));
+    final item = (data['items'] as List).single as Map<String, dynamic>;
+    expect(item['title'], '星记 · 有一项备忘录到期');
+    expect(item['record_id'], memo.id);
+    expect(item['uri'], startsWith('xingji://open?'));
+    expect(scheduledItems, isEmpty, reason: '守护在线时不再登记 Windows 计划通知');
+
+    await app.setting('show_titles', true);
+    await app.schedule(force: true);
+    data = jsonDecode(snapshot!) as Map<String, dynamic>;
+    expect(((data['items'] as List).single as Map)['title'], '机密合同标题');
+    expect(snapshot, isNot(contains('机密正文内容')));
+
+    await app.toggleDone(memo);
+    await app.schedule(force: true);
+    data = jsonDecode(snapshot!) as Map<String, dynamic>;
+    expect(data['items'], isEmpty);
+
+    daemonRunning = false;
+    await app.setting('show_titles', false);
+    await app.save(
+      Memo(
+        title: '回退提醒',
+        dueAt: DateTime.now().toUtc().add(const Duration(hours: 3)),
+      ),
+    );
+    await app.schedule(force: true);
+    expect(scheduledItems.length, 1, reason: '守护不可用时回退到系统计划通知');
+  });
+
+  test('手动停止守护后重排不会秘密拉起服务，重启服务后立即恢复托管', () async {
+    var daemonRunning = true;
+    bool? lastSyncStart;
+    var startCalls = 0;
+    messenger.setMockMethodCallHandler(DesktopService.channel, (call) async {
+      switch (call.method) {
+        case 'initialize':
+          return {'allowed': true, 'hotkey': true, 'activation': ''};
+        case 'notificationState':
+          return {'allowed': true, 'scheduled': 0, 'ids': [], 'delivered': []};
+        case 'replaceSchedules':
+          scheduledItems = (call.arguments as Map)['items'] as List;
+          return 0;
+        case 'daemonStart':
+          startCalls++;
+          daemonRunning = true;
+          return {'installed': true, 'running': true, 'pid': 77};
+        case 'daemonStop':
+          daemonRunning = false;
+          return {'installed': true, 'running': false, 'pid': 0};
+        case 'daemonSync':
+          final args = call.arguments as Map;
+          lastSyncStart = args['start'] as bool?;
+          if (lastSyncStart == true) daemonRunning = true;
+          return {
+            'installed': true,
+            'running': daemonRunning,
+            'pid': daemonRunning ? 77 : 0,
+          };
+        default:
+          return null;
+      }
+    });
+    await app.save(
+      Memo(
+        title: '守护启停测试',
+        dueAt: DateTime.now().toUtc().add(const Duration(hours: 1)),
+      ),
+    );
+    await app.schedule(force: true);
+    expect(app.desktop.daemonActive, true);
+    expect(scheduledItems, isEmpty);
+
+    await app.desktop.stopDaemon();
+    await app.schedule(force: true);
+    expect(lastSyncStart, false);
+    expect(app.desktop.daemonActive, false);
+    expect(scheduledItems, hasLength(1), reason: '手动停止服务后应保持停止并回退系统计划通知');
+
+    await app.desktop.ensureDaemonOnExit();
+    expect(startCalls, 0, reason: '本会话手动停止服务后，关闭窗口不偷偷拉起');
+
+    await app.desktop.startDaemon();
+    await app.schedule(force: true);
+    expect(startCalls, 1);
+    expect(lastSyncStart, true);
+    expect(app.desktop.daemonActive, true);
+    expect(scheduledItems, isEmpty, reason: '重启服务后恢复由守护进程唯一投递');
+  });
+
   test('主题切换保存偏好，并同步原生标题栏；两种配色均保持文字对比度', () async {
     expect(app.darkMode, false);
     await app.toggleTheme();

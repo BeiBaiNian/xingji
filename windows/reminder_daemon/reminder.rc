@@ -1,0 +1,36 @@
+// Template used by build.rs. @TOKENS@ are substituted at build time.
+// Uses numeric resource constants (24 = RT_MANIFEST, 1 = VS_VERSION_INFO) so
+// rc.exe compiles cleanly without requiring Windows SDK INCLUDE paths.
+#pragma code_page(65001)
+
+1 ICON "@ICON@"
+1 24 "@MANIFEST@"
+
+1 VERSIONINFO
+ FILEVERSION @VERSION_NUM@
+ PRODUCTVERSION @VERSION_NUM@
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS 0x40004L
+ FILETYPE 0x1L
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404b0"
+        BEGIN
+            VALUE "CompanyName", "io.xingji\0"
+            VALUE "FileDescription", "星记后台提醒服务\0"
+            VALUE "FileVersion", "@VERSION_STR@\0"
+            VALUE "InternalName", "xingji_reminder\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 io.xingji. All rights reserved.\0"
+            VALUE "OriginalFilename", "xingji_reminder.exe\0"
+            VALUE "ProductName", "星记\0"
+            VALUE "ProductVersion", "@VERSION_STR@\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x804, 1200
+    END
+END

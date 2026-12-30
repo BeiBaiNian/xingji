@@ -24,6 +24,8 @@ class DesktopBridge {
   void RegisterShell();
   bool AddTrayIcon();
   void SetStartup(bool enabled);
+  void SetDaemonOwnsShell(bool owns);
+  bool daemon_owns_shell_ = false;
   HWND window_;
   bool quit_ = false;
   bool ready_ = false;

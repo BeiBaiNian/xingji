@@ -329,6 +329,7 @@ class _MemoEditorState extends State<MemoEditor> {
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setDialogState) => AlertDialog(
           key: const Key('new-memo-reminder-dialog'),
+          scrollable: true,
           title: const Text('尚未设置提醒时间'),
           content: SizedBox(
             width: 420,

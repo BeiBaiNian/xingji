@@ -19,6 +19,27 @@ foreach ($Package in ($Configuration.packages | Sort-Object name)) {
         }
     }
 }
+# Rust reminder daemon (windows/reminder_daemon): crate licenses from cargo metadata.
+$DaemonManifest = Join-Path $ProjectRoot 'windows\reminder_daemon\Cargo.toml'
+if ((Test-Path -LiteralPath $DaemonManifest) -and (Get-Command cargo -ErrorAction SilentlyContinue)) {
+    $PrevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $CargoJson = & cargo metadata --format-version 1 --manifest-path $DaemonManifest 2>$null
+    } finally {
+        $ErrorActionPreference = $PrevEap
+    }
+    $CargoMetadata = if ($LASTEXITCODE -eq 0 -and $CargoJson) { ($CargoJson -join "`n") | ConvertFrom-Json } else { $null }
+    if ($CargoMetadata) {
+        foreach ($Crate in ($CargoMetadata.packages | Where-Object { $_.name -ne 'xingji_reminder' } | Sort-Object name)) {
+            $CrateDirectory = Split-Path -Parent $Crate.manifest_path
+            $Found = Get-ChildItem -LiteralPath $CrateDirectory -File -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -match '^(LICENSE|COPYING)' } | Sort-Object Name
+            $Text = if ($Found) { ($Found | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8 }) -join "`n" } else { "License: $($Crate.license)" }
+            $Notices.Add("`n========================================`n$($Crate.name) $($Crate.version) (Rust, xingji_reminder.exe)`n========================================`n$Text")
+        }
+    }
+}
 $SodiumSource = Join-Path $ConfigurationDirectory 'hooks_runner\shared\sodium'
 if (Test-Path -LiteralPath $SodiumSource) {
     $NativeLicense = Get-ChildItem -LiteralPath $SodiumSource -Filter 'LICENSE' -Recurse -File |

@@ -18,6 +18,13 @@ class DesktopService {
   bool ready = false, allowed = false, hotkey = false;
   bool windowMaximized = false;
   bool windowActive = true;
+  // xingji_reminder.exe background service (Windows only).
+  bool daemonInstalled = false, daemonActive = false;
+  bool _daemonPaused = false;
+  int daemonPid = 0, daemonMemoryBytes = 0, daemonScheduled = 0;
+  String daemonDir = '';
+  bool get daemonEnabled =>
+      Platform.isWindows && store.getMeta('reminder_daemon') != 'false';
   bool exact = true;
   bool fullScreen = true;
   int alarmVolume = 0;
@@ -90,6 +97,7 @@ class DesktopService {
     try {
       final result = (await channel.invokeMapMethod<String, dynamic>(
         'initialize',
+        {'daemon': daemonEnabled},
       ))!;
       _readState(result);
       hotkey = result['hotkey'] == true;
@@ -223,7 +231,9 @@ class DesktopService {
                 : '系统提醒已就绪'} · ${result['scheduled'] ?? 0} 项本机计划';
     } else {
       status = allowed
-          ? exact
+          ? daemonActive
+                ? '后台提醒服务守护中 · $daemonScheduled 项待发'
+          : exact
                 ? '系统提醒已就绪 · ${result['scheduled']} 项待发'
                 : '非精确提醒 · 请在设置中允许“闹钟和提醒”'
           : '系统通知已关闭，请在系统设置中开启';
@@ -344,6 +354,10 @@ class DesktopService {
     final delivered = (state['delivered'] as List? ?? [])
         .cast<String>()
         .toSet();
+    if (daemonEnabled) {
+      await refreshDaemon();
+      delivered.addAll(_daemonDelivered());
+    }
     final next = <Json>[];
     final schedule = <Json>[];
     final overdueIds = <String>{};
@@ -389,6 +403,9 @@ class DesktopService {
             schedule.add({
               'id': id,
               'at': fire.millisecondsSinceEpoch,
+              'record_id': memo.id,
+              'occurrence': memo.occurrence,
+              'generation': record.packet.operationId,
               'title': showTitles ? memo.title : '星记 · 有一项备忘录到期',
               'body': '打开星记，解锁后查看详情。',
               'uri': uri,
@@ -426,9 +443,26 @@ class DesktopService {
     final limit = Platform.isAndroid ? 480 : 512;
     final bounded = schedule.take(limit).toList();
     final activeIds = next.map((r) => r['id']).toSet();
+    if (daemonEnabled) {
+      // The daemon becomes the only deliverer once it is confirmed running,
+      // otherwise Windows scheduled toasts remain as the fallback.
+      final synced = await _daemonCall('daemonSync', {
+        'json': daemonSnapshot(
+          bounded,
+          enabled: enabled,
+          showTitles: showTitles,
+          now: now,
+        ),
+        'start': !_daemonPaused,
+      });
+      _readDaemon(synced);
+      daemonScheduled = bounded.length;
+    } else {
+      daemonActive = false;
+    }
     await channel.invokeMethod('replaceSchedules', {
       'alarmMode': enabled && alarmNeeded,
-      'items': bounded,
+      'items': daemonActive ? <Json>[] : bounded,
       'activeIds': activeIds.toList(),
       'removeIds': old.keys.where((id) => !activeIds.contains(id)).toList(),
     });
@@ -465,6 +499,97 @@ class DesktopService {
     if (!enabled) status = '本机提醒已暂停';
     if (schedule.length > limit) status += ' · 仅安排最近 $limit 项，运行时自动补排';
     onState();
+  }
+
+  /// Serialised, DPAPI-encrypted by the native runner before touching disk.
+  /// Respects the title privacy switch: no memo body is ever included.
+  static String daemonSnapshot(
+    List<Json> schedule, {
+    required bool enabled,
+    required bool showTitles,
+    DateTime? now,
+  }) => jsonEncode({
+    'schema_version': 1,
+    'generated_at_ms': (now ?? DateTime.now()).millisecondsSinceEpoch,
+    'enabled': enabled,
+    'show_titles': showTitles,
+    'items': [
+      for (final s in schedule)
+        {
+          'id': s['id'],
+          'record_id': s['record_id'],
+          'occurrence': s['occurrence'],
+          'generation': s['generation'],
+          'fire_at_ms': s['at'],
+          'title': showTitles ? s['title'] : '星记 · 有一项备忘录到期',
+          'body': '打开星记，解锁后查看详情。',
+          'uri': s['uri'],
+          'actions': s['actions'] == true,
+        },
+    ],
+  });
+
+  Future<Map<String, dynamic>> _daemonCall(
+    String method, [
+    Map<String, dynamic>? args,
+  ]) async {
+    if (!Platform.isWindows) return {};
+    try {
+      return Map<String, dynamic>.from(
+        await channel.invokeMapMethod<String, dynamic>(method, args) ?? {},
+      );
+    } catch (_) {
+      return {};
+    }
+  }
+
+  void _readDaemon(Map<String, dynamic> result) {
+    daemonInstalled = result['installed'] == true;
+    daemonActive = result['running'] == true;
+    daemonPid = (result['pid'] as num?)?.toInt() ?? 0;
+    daemonMemoryBytes = (result['memoryBytes'] as num?)?.toInt() ?? 0;
+    daemonDir = result['dir'] as String? ?? daemonDir;
+  }
+
+  Future<void> refreshDaemon() async {
+    if (!Platform.isWindows) return;
+    _readDaemon(await _daemonCall('daemonStatus'));
+  }
+
+  void resumeDaemon() {
+    _daemonPaused = false;
+  }
+
+  Future<void> startDaemon() async {
+    _daemonPaused = false;
+    _readDaemon(await _daemonCall('daemonStart'));
+    onState();
+  }
+
+  Future<void> stopDaemon() async {
+    _daemonPaused = true;
+    _readDaemon(await _daemonCall('daemonStop'));
+    daemonActive = false;
+    onState();
+  }
+
+  /// Called before the UI exits so reminders keep firing without it.
+  Future<void> ensureDaemonOnExit() async {
+    if (daemonEnabled && !_daemonPaused) await _daemonCall('daemonStart');
+  }
+
+  /// Ids the daemon already toasted (so the app never repeats overdue ones).
+  Set<String> _daemonDelivered() {
+    if (daemonDir.isEmpty) return {};
+    try {
+      final file = File('$daemonDir${Platform.pathSeparator}reminder_delivered.json');
+      if (!file.existsSync()) return {};
+      final decoded = jsonDecode(file.readAsStringSync());
+      final ids = decoded is Map ? decoded['ids'] : null;
+      return ids is Map ? ids.keys.cast<String>().toSet() : {};
+    } catch (_) {
+      return {};
+    }
   }
 
   Future<void> show() => channel.invokeMethod('show');

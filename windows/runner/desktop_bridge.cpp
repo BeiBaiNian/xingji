@@ -20,6 +20,8 @@
 #include <set>
 #include <stdexcept>
 #include <sddl.h>
+#include <psapi.h>
+#include <wincrypt.h>
 
 using flutter::EncodableValue;
 using flutter::EncodableMap;
@@ -172,9 +174,160 @@ void ClearClipboardIfMatches(HWND window, const std::string& utf8) {
 }
 }
 
+// ---- Reminder daemon (xingji_reminder.exe) integration -------------------
+namespace {
+std::string daemon_data_dir_arg;
+constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
+// Must match ipc.rs: FNV-1a 64 over the ASCII-lowercased profile string.
+std::wstring DaemonHash() {
+  std::string profile = "default";
+  if (!daemon_data_dir_arg.empty()) {
+    profile = daemon_data_dir_arg;
+    for (auto& c : profile) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+  }
+  uint64_t hash = 0xcbf29ce484222325ULL;
+  for (const unsigned char c : profile) { hash ^= c; hash *= 0x100000001b3ULL; }
+  wchar_t text[17];
+  swprintf_s(text, L"%016llx", static_cast<unsigned long long>(hash));
+  return text;
+}
+std::wstring DaemonName(const wchar_t* prefix) { return std::wstring(L"Local\\XingJi.Reminder.") + prefix + L"." + DaemonHash(); }
+std::filesystem::path DaemonDataDir() {
+  if (!daemon_data_dir_arg.empty()) return std::filesystem::path(winrt::to_hstring(daemon_data_dir_arg).c_str());
+  PWSTR folder = nullptr;
+  std::filesystem::path path;
+  if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &folder))) path = folder;
+  CoTaskMemFree(folder);
+  return path / L"XingJi";
+}
+std::filesystem::path DaemonExe() { return std::filesystem::path(Executable()).parent_path() / L"xingji_reminder.exe"; }
+bool DaemonRunning() {
+  HANDLE mutex = OpenMutexW(SYNCHRONIZE, FALSE, DaemonName(L"Mutex").c_str());
+  if (!mutex) return false;
+  CloseHandle(mutex);
+  return true;
+}
+bool SignalDaemon(const wchar_t* prefix) {
+  HANDLE event = OpenEventW(EVENT_MODIFY_STATE, FALSE, DaemonName(prefix).c_str());
+  if (!event) return false;
+  const bool ok = SetEvent(event) != FALSE;
+  CloseHandle(event);
+  return ok;
+}
+bool DaemonHostReady() {
+  const std::wstring title = L"XingJi.Reminder.Window." + DaemonHash();
+  return DaemonRunning() && FindWindowW(L"XingJiReminderHost", title.c_str()) != nullptr;
+}
+bool WaitDaemon(bool running, int timeout_ms) {
+  for (int waited = 0; waited <= timeout_ms; waited += 50) {
+    if (running ? DaemonHostReady() : !DaemonRunning()) return true;
+    Sleep(50);
+  }
+  return DaemonRunning() == running;
+}
+bool LaunchDaemon() {
+  const auto exe = DaemonExe();
+  if (!std::filesystem::exists(exe)) return false;
+  std::wstring command = L"\"" + exe.wstring() + L"\" --autostart";
+  if (!daemon_data_dir_arg.empty()) command += L" \"--data-dir=" + std::wstring(winrt::to_hstring(daemon_data_dir_arg).c_str()) + L"\"";
+  std::vector<wchar_t> mutable_command(command.begin(), command.end());
+  mutable_command.push_back(0);
+  const auto folder = exe.parent_path().wstring();
+  STARTUPINFOW startup{};
+  startup.cb = sizeof(startup);
+  PROCESS_INFORMATION info{};
+  // Survive the UI process even when it was started inside a job object.
+  BOOL ok = CreateProcessW(nullptr, mutable_command.data(), nullptr, nullptr, FALSE,
+    DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB, nullptr, folder.c_str(), &startup, &info);
+  if (!ok) ok = CreateProcessW(nullptr, mutable_command.data(), nullptr, nullptr, FALSE,
+    DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP, nullptr, folder.c_str(), &startup, &info);
+  if (!ok) return false;
+  CloseHandle(info.hThread);
+  CloseHandle(info.hProcess);
+  return true;
+}
+bool EnsureDaemon() {
+  if (DaemonRunning()) return true;
+  if (!LaunchDaemon()) return false;
+  return WaitDaemon(true, 2000);
+}
+void WriteProtectedSnapshot(const std::string& json) {
+  const auto dir = DaemonDataDir();
+  std::filesystem::create_directories(dir);
+  DATA_BLOB input{static_cast<DWORD>(json.size()), reinterpret_cast<BYTE*>(const_cast<char*>(json.data()))};
+  DATA_BLOB output{};
+  if (!CryptProtectData(&input, L"XingJi reminder schedule", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &output))
+    throw std::runtime_error("无法加密提醒排程");
+  const auto target = dir / L"reminder_schedule.dat";
+  const auto temp = dir / L"reminder_schedule.tmp";
+  HANDLE file = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (file == INVALID_HANDLE_VALUE) { LocalFree(output.pbData); throw std::runtime_error("无法写入提醒排程"); }
+  DWORD written = 0;
+  const bool ok = WriteFile(file, output.pbData, output.cbData, &written, nullptr) && written == output.cbData && FlushFileBuffers(file);
+  CloseHandle(file);
+  LocalFree(output.pbData);
+  if (!ok || !MoveFileExW(temp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    DeleteFileW(temp.c_str());
+    throw std::runtime_error("无法写入提醒排程");
+  }
+}
+EncodableMap DaemonStatus() {
+  EncodableMap status;
+  const bool installed = std::filesystem::exists(DaemonExe());
+  bool running = false;
+  bool daemon_hotkey = false;
+  int64_t pid = 0, memory = 0;
+  const std::wstring title = L"XingJi.Reminder.Window." + DaemonHash();
+  if (installed) running = DaemonRunning();
+  if (running) {
+    HWND host = FindWindowW(L"XingJiReminderHost", title.c_str());
+    DWORD process_id = 0;
+    if (host) {
+      GetWindowThreadProcessId(host, &process_id);
+      daemon_hotkey = GetPropW(host, L"XingJi.HotkeyOk") != nullptr;
+    }
+    if (process_id) {
+      pid = process_id;
+      HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process_id);
+      if (process) {
+        PROCESS_MEMORY_COUNTERS_EX counters{};
+        if (GetProcessMemoryInfo(process, reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), sizeof(counters)))
+          memory = static_cast<int64_t>(counters.PrivateUsage);
+        CloseHandle(process);
+      }
+    }
+  }
+  status[EncodableValue("installed")] = EncodableValue(installed);
+  status[EncodableValue("running")] = EncodableValue(running);
+  status[EncodableValue("hotkey")] = EncodableValue(daemon_hotkey);
+  status[EncodableValue("pid")] = EncodableValue(pid);
+  status[EncodableValue("memoryBytes")] = EncodableValue(memory);
+  status[EncodableValue("dir")] = EncodableValue(winrt::to_string(winrt::hstring(DaemonDataDir().wstring())));
+  return status;
+}
+// Returns false when the daemon is not installed (development builds).
+bool SetDaemonStartup(bool enabled) {
+  if (!std::filesystem::exists(DaemonExe())) return false;
+  HKEY run;
+  if (enabled) {
+    std::wstring command = L"\"" + DaemonExe().wstring() + L"\" --autostart";
+    if (!daemon_data_dir_arg.empty()) command += L" \"--data-dir=" + std::wstring(winrt::to_hstring(daemon_data_dir_arg).c_str()) + L"\"";
+    SetRegistryString(HKEY_CURRENT_USER, kRunKey, L"XingJiReminder", command);
+  }
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_SET_VALUE, &run) == ERROR_SUCCESS) {
+    // The legacy entry started the full Flutter GUI at login; always retire it.
+    RegDeleteValueW(run, L"XingJi");
+    if (!enabled) RegDeleteValueW(run, L"XingJiReminder");
+    RegCloseKey(run);
+  }
+  return true;
+}
+}  // namespace
+
 bool DesktopBridge::PrepareInstance(const std::vector<std::string>& arguments) {
   std::string profile = "default";
-  for (const auto& arg : arguments) if (arg.rfind("--data-dir=", 0) == 0) profile = arg;
+  for (const auto& arg : arguments) if (arg.rfind("--data-dir=", 0) == 0) { profile = arg; daemon_data_dir_arg = arg.substr(11); }
   instance_property = profile == "default" ? L"XingJi.Instance.default"
     : L"XingJi.Instance." + std::to_wstring(std::hash<std::string>{}(profile));
   // An instance under a development/sandbox account must not capture launches
@@ -252,6 +405,12 @@ DesktopBridge::DesktopBridge(HWND window, flutter::BinaryMessenger* messenger,
       const auto* args = call.arguments() ? std::get_if<EncodableMap>(call.arguments()) : nullptr;
       if (method == "initialize") {
         ready_ = true;
+        daemon_owns_shell_ = false;
+        if (args) {
+          const auto wants = args->find(EncodableValue("daemon"));
+          daemon_owns_shell_ = wants != args->end() && std::holds_alternative<bool>(wants->second) &&
+            std::get<bool>(wants->second) && DaemonRunning();
+        }
         RegisterShell();
         diagnostic_stage_ = "createNotifier";
         auto notifier = ToastNotificationManager::CreateToastNotifier(kAppId);
@@ -275,8 +434,9 @@ DesktopBridge::DesktopBridge(HWND window, flutter::BinaryMessenger* messenger,
         response[EncodableValue("allowed")] = EncodableValue(setting == NotificationSetting::Enabled);
         response[EncodableValue("setting")] = EncodableValue(static_cast<int32_t>(setting));
         response[EncodableValue("activation")] = EncodableValue(initial_activation_);
-        hotkey_registered_ = hotkey_registered_ || RegisterHotKey(window_, kHotkey, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, 'N') != 0;
-        response[EncodableValue("hotkey")] = EncodableValue(hotkey_registered_);
+        if (!daemon_owns_shell_) hotkey_registered_ = hotkey_registered_ || RegisterHotKey(window_, kHotkey, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, 'N') != 0;
+        response[EncodableValue("hotkey")] = EncodableValue(hotkey_registered_ || daemon_owns_shell_);
+        response[EncodableValue("daemonOwnsShell")] = EncodableValue(daemon_owns_shell_);
         // The tray icon can be added later when Explorer is not ready at login.
         response[EncodableValue("tray")] = EncodableValue(tray_added_);
         window_maximized_ = IsZoomed(window_) != FALSE;
@@ -380,6 +540,55 @@ DesktopBridge::DesktopBridge(HWND window, flutter::BinaryMessenger* messenger,
       } else if (method == "windowClose") {
         PostMessageW(window_, WM_CLOSE, 0, 0);
         result->Success();
+      } else if (method == "daemonSync") {
+        // Snapshot is DPAPI-protected before touching disk; the daemon never sees the vault key.
+        WriteProtectedSnapshot(args ? String(*args, "json") : "");
+        bool auto_start = true;
+        if (args) {
+          const auto start_it = args->find(EncodableValue("start"));
+          if (start_it != args->end() && std::holds_alternative<bool>(start_it->second)) {
+            auto_start = std::get<bool>(start_it->second);
+          }
+        }
+        const bool was_running = DaemonRunning();
+        bool running = was_running;
+        if (auto_start) {
+          // Release tray & Ctrl+Shift+N BEFORE starting or signaling the daemon so
+          // its RegisterHotKey succeeds immediately with zero handoff gap.
+          if (std::filesystem::exists(DaemonExe())) SetDaemonOwnsShell(true);
+          running = EnsureDaemon();
+          if (running) {
+            if (was_running) SignalDaemon(L"Reload");
+          } else {
+            SetDaemonOwnsShell(false);
+          }
+        } else if (was_running) {
+          SignalDaemon(L"Reload");
+        }
+        auto status = DaemonStatus();
+        status[EncodableValue("running")] = EncodableValue(running);
+        result->Success(EncodableValue(status));
+      } else if (method == "daemonStart") {
+        const bool was_running = DaemonRunning();
+        if (std::filesystem::exists(DaemonExe())) SetDaemonOwnsShell(true);
+        const bool running = EnsureDaemon();
+        if (running) {
+          if (was_running) SignalDaemon(L"Reload");
+        } else {
+          SetDaemonOwnsShell(false);
+        }
+        result->Success(EncodableValue(DaemonStatus()));
+      } else if (method == "daemonStop") {
+        if (DaemonRunning()) { SignalDaemon(L"Quit"); WaitDaemon(false, 3000); }
+        SetDaemonOwnsShell(false);
+        result->Success(EncodableValue(DaemonStatus()));
+      } else if (method == "daemonStatus") {
+        auto status = DaemonStatus();
+        const auto it = status.find(EncodableValue("running"));
+        const bool running = it != status.end() && std::holds_alternative<bool>(it->second) &&
+          std::get<bool>(it->second);
+        if (!running && daemon_owns_shell_) SetDaemonOwnsShell(false);
+        result->Success(EncodableValue(status));
       } else if (method == "notificationSettings") {
         ShellExecuteW(window_, L"open", L"ms-settings:notifications", nullptr, nullptr, SW_SHOWNORMAL);
         result->Success();
@@ -451,7 +660,7 @@ void DesktopBridge::RegisterShell() {
   // tray icon must not fail the whole shell registration, so retry in the
   // background and again on TaskbarCreated.
   tray_retries_ = 0;
-  if (!AddTrayIcon()) SetTimer(window_, kTrayRetry, 3000, nullptr);
+  if (!daemon_owns_shell_ && !AddTrayIcon()) SetTimer(window_, kTrayRetry, 3000, nullptr);
   WTSRegisterSessionNotification(window_, NOTIFY_FOR_THIS_SESSION);
 }
 
@@ -471,6 +680,7 @@ bool DesktopBridge::AddTrayIcon() {
 }
 
 void DesktopBridge::SetStartup(bool enabled) {
+  if (SetDaemonStartup(enabled)) return;
   const std::wstring key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
   if (enabled) {
     SetRegistryString(HKEY_CURRENT_USER, key, L"XingJi", L"\"" + Executable() + L"\" --background");
@@ -479,6 +689,25 @@ void DesktopBridge::SetStartup(bool enabled) {
     if (RegOpenKeyExW(HKEY_CURRENT_USER, key.c_str(), 0, KEY_SET_VALUE, &run) == ERROR_SUCCESS) {
       RegDeleteValueW(run, L"XingJi"); RegCloseKey(run);
     }
+  }
+}
+
+// While xingji_reminder.exe is alive it owns the tray icon and Ctrl+Shift+N,
+// so only one star icon exists and the hotkey survives closing this window.
+void DesktopBridge::SetDaemonOwnsShell(bool owns) {
+  if (owns == daemon_owns_shell_) return;
+  daemon_owns_shell_ = owns;
+  if (owns) {
+    KillTimer(window_, kTrayRetry);
+    NOTIFYICONDATAW icon{}; icon.cbSize = sizeof(icon); icon.hWnd = window_; icon.uID = 1;
+    Shell_NotifyIconW(NIM_DELETE, &icon);
+    tray_added_ = false;
+    if (hotkey_registered_) UnregisterHotKey(window_, kHotkey);
+    hotkey_registered_ = false;
+  } else if (ready_) {
+    hotkey_registered_ = RegisterHotKey(window_, kHotkey, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, 'N') != 0;
+    tray_retries_ = 0;
+    if (!AddTrayIcon()) SetTimer(window_, kTrayRetry, 3000, nullptr);
   }
 }
 
