@@ -29,7 +29,7 @@
 | **端到端认证加密** | 标题、正文、标签、清单、提醒时间等业务字段均使用 **XChaCha20-Poly1305** 加密，记录身份与删除状态纳入 AAD 防篡改；主密码经 **Argon2id**（64 MiB / 3 轮）包装 256 位资料库密钥，并配发一次性离线恢复码 `XJ1.…`。 |
 | **系统级设备凭据保护** | 可信设备密钥与已保存的数据库连接口令由 **Windows DPAPI** 或 **Android Keystore** 硬件/系统级封装；Android 支持固定 72 小时免密窗口与手动即刻锁定；恢复码复制自动附加系统敏感剪贴板保护并在 60 秒后自动清空。 |
 | **今日待办与按日回看** | 首页聚焦本地自然日“今天”的未完成事项（按紧急程度与时间排序，过时自动置灰不丢数据）；支持每日/每周/工作日重复规则、完成后归档、按安排日期或实际完成日期回看，以及最多 30 版显式编辑历史预览与事务恢复。 |
-| **双端原生提醒分流** | Windows 原生桥接系统 Toast 通知、托盘驻留与 `Ctrl+Shift+N` 全局速记；Android 支持**事项级强制闹铃**、**亮屏顶部通知 + 息屏交接系统时钟倒计时**、**普通通知（遵循夜间静默）**三级分流。 |
+| **双端原生提醒与闹钟** | Windows 原生桥接系统 Toast 通知、极轻 Rust 后台提醒守护、托盘驻留与 `Ctrl+Shift+N` 全局速记；Android 默认开启**亮屏/息屏统一系统级闹钟**（`setAlarmClock` + `USAGE_ALARM` 遵循系统静音与勿扰规则）、默认开启可手动关闭的**夜间勿扰（22:00—08:00）**与单条强提醒突破，并提供单实例可选常驻守护与资源监控页。 |
 | **自托管密文同步** | 客户端直连自建 PostgreSQL（默认强制 TLS `verifyFull` 证书与主机名校验）；服务端通过 `SECURITY DEFINER` 存储过程执行最小权限隔离，日常同步账号无底层表直接读写权限；支持并发冲突副本保护与防复活认证永久删除。 |
 | **本机分块加密图片** | Windows 在标题或正文按 `Ctrl+V` 直接粘贴截图/网页图片，Android 支持相册选图与剪贴板粘图；自动剥离 EXIF/GPS 隐私信息后经 **HKDF-SHA256** 派生子密钥分块加密存储，引用归零自动回收密文。 |
 
@@ -55,7 +55,7 @@
 
 ### Android 移动端
 
-| 资料库解锁与三天免密 | 今日待办（浅色） | 今日待办（深色） | 提醒与息屏时钟分流 |
+| 资料库解锁与三天免密 | 今日待办（浅色） | 今日待办（深色） | 提醒与闹钟守护设置 |
 | :---: | :---: | :---: | :---: |
 | <img src="docs/images/android-unlock-dark.jpg" alt="Android 解锁页" width="100%" /> | <img src="docs/images/android-today-light.jpg" alt="Android 今日待办浅色" width="100%" /> | <img src="docs/images/android-today-dark.jpg" alt="Android 今日待办深色" width="100%" /> | <img src="docs/images/android-settings-reminders.jpg" alt="Android 提醒设置" width="100%" /> |
 
@@ -167,7 +167,7 @@ flutter test --no-pub --concurrency=1
 | [lib/core/](lib/core/) | 核心领域模型、SQLite 事务与引用计数、`libsodium` 密钥包装与 AEAD 加密、PostgreSQL 同步引擎 |
 | [lib/platform/](lib/platform/) | 双端提醒排程对账、Windows DPAPI FFI、图片 EXIF 剥离缩放、后台同步入口与敏感剪贴板通道 |
 | [lib/ui/](lib/ui/) | 桌面工作区、移动工作区、自动保存防抖编辑器、按日浏览、历史预览及提醒诊断界面 |
-| [windows/](windows/runner/) · [android/](android/app/src/main/kotlin/app/xingji/memo/) | Windows C++/WinRT（Toast 通知、托盘、剪贴板、单实例互斥）与 Android Kotlin（Keystore、AlarmManager、系统时钟交接、JobScheduler）原生实现 |
+| [windows/](windows/runner/) · [android/](android/app/src/main/kotlin/app/xingji/memo/) | Windows C++/WinRT + Rust 后台守护与 Android Kotlin（Keystore、AlarmManager、原生闹铃服务、单实例常驻守护、资源监控、JobScheduler）原生实现 |
 | [database/](database/README.md) | PostgreSQL 最小权限结构脚本（`001_init.sql`、`002_permanent_delete.sql`、`003_changes_compaction.sql`）与运维指南 |
 | [test/](test/) | 加密认证、存储回滚、永久删除、双端工作流以及隔离 PostgreSQL 16 + TLS 集成回归测试 |
 | [tool/](tool/) | 版本号单一来源解析、Windows/Android 发布打包脚本、跨平台检查脚本与 CI 容器启动脚本 |

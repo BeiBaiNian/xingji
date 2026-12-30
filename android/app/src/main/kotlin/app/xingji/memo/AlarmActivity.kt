@@ -10,10 +10,12 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -31,7 +33,11 @@ import kotlin.math.min
 /** A native alarm surface; never opens or unlocks the encrypted vault. */
 open class AlarmActivity : Activity() {
     companion object {
-        var foregroundActivity: AlarmActivity? = null; private set
+        @Volatile var foregroundActivity: AlarmActivity? = null; private set
+        @Volatile private var lastPausedElapsed: Long = 0L
+        @Volatile private var userLeft: Boolean = false
+        fun isPowerButtonStopWindow(): Boolean = foregroundActivity != null ||
+            (!userLeft && lastPausedElapsed > 0L && SystemClock.elapsedRealtime() - lastPausedElapsed < 1500L)
         fun fullScreenAllowed(c: Context): Boolean = Build.VERSION.SDK_INT < 34 ||
             c.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
         private fun intent(c: Context, token: String): Intent {
@@ -67,6 +73,7 @@ open class AlarmActivity : Activity() {
             !getSystemService(PowerManager::class.java).isInteractive
         setTheme(if (locked) R.style.AlarmFullTheme else R.style.AlarmDialogTheme)
         super.onCreate(state)
+        volumeControlStream = AudioManager.STREAM_ALARM
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true); setTurnScreenOn(true) }
         else window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
@@ -79,8 +86,17 @@ open class AlarmActivity : Activity() {
         // A delayed notification click must not replace the current alarm controls.
         if (intent.getStringExtra("token") == AlarmPlaybackService.current()?.token) render(intent)
     }
-    override fun onResume() { super.onResume(); foregroundActivity = this }
+    override fun onResume() {
+        super.onResume()
+        userLeft = false
+        foregroundActivity = this
+    }
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        userLeft = true
+    }
     override fun onPause() {
+        lastPausedElapsed = SystemClock.elapsedRealtime()
         if (foregroundActivity === this) foregroundActivity = null
         super.onPause()
     }

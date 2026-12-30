@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import '../core/local_store.dart';
 import '../core/models.dart';
+import 'device_services.dart';
 
 class DesktopService {
   DesktopService(this.store, this.onState);
@@ -24,10 +25,13 @@ class DesktopService {
   int daemonPid = 0, daemonMemoryBytes = 0, daemonScheduled = 0;
   String daemonDir = '';
   bool get daemonEnabled =>
-      Platform.isWindows && store.getMeta('reminder_daemon') != 'false';
+      !DeviceServices.mobile &&
+      Platform.isWindows &&
+      store.getMeta('reminder_daemon') != 'false';
   bool exact = true;
   bool fullScreen = true;
   int alarmVolume = 0;
+  int interruptionFilter = 1;
   bool notificationsAllowed = false, alarmChannelAllowed = true;
   bool alarmChannelHighPriority = true;
   bool batteryOptimized = false;
@@ -36,24 +40,29 @@ class DesktopService {
   DateTime? lastRestoreAt;
   String lastRestoreAction = '';
   bool guardRunning = false;
+  String guardState = 'stopped';
+  bool guardThrottled = false;
+  int guardDuplicatesPrevented = 0;
+  DateTime? guardStartedAt;
   String guardLastError = '';
   bool get guardServiceEnabled =>
-      Platform.isAndroid && store.getMeta('android_guard_service') == 'true';
+      DeviceServices.mobile && store.getMeta('android_guard_service') == 'true';
   int registrationFailures = 0;
   int inexactSchedules = 0;
   DateTime? nextReminderAt;
   Map<String, dynamic> timedTest = {};
-  Map<String, dynamic> systemClockTest = {};
-  Map<String, dynamic> clockReminder = {};
-  bool clockBackgroundAllowed = false, clockAvailable = false;
-  bool screenOnAllowed = true,
-      screenOnHighPriority = true,
-      screenOnSound = true;
+  Map<String, dynamic> resourceSnapshot = {};
   bool get alarmMode =>
-      Platform.isAndroid && store.getMeta('alarm_reminders') == 'true';
-  // Clock-based readiness also matters when only per-memo force alarms exist.
+      DeviceServices.mobile && store.getMeta('alarm_reminders') != 'false';
+  // Alarm readiness also matters when only per-memo force alarms exist.
   bool get alarmNeeded =>
       alarmMode || store.getMeta('force_alarm_items') == 'true';
+  String get dndSummary => switch (interruptionFilter) {
+    3 => '系统当前为「完全静音勿扰」，到点将静默留痕不发声',
+    2 => '系统已开启「勿扰模式」，到点是否发声与振动遵循手机系统闹钟规则',
+    4 => '系统当前为「仅闹钟打扰」，到点正常响闹钟',
+    _ => '未开启系统勿扰；普通静音/振动模式下按系统闹钟规则响铃',
+  };
   String status = '正在检查系统通知';
   String initialActivation = '';
   String _fingerprint = '';
@@ -93,6 +102,14 @@ class DesktopService {
         final state = call.arguments as Map<Object?, Object?>;
         windowMaximized = state['maximized'] == true;
         windowActive = state['active'] != false;
+        onState();
+      } else if (call.method == 'guardStateChanged' &&
+          call.arguments is Map<Object?, Object?>) {
+        final state = Map<String, dynamic>.from(
+          call.arguments as Map<Object?, Object?>,
+        );
+        _readState(state);
+        _updateStatus(state);
         onState();
       } else if (call.method == 'event') {
         onEvent?.call(call.arguments as String);
@@ -161,7 +178,7 @@ class DesktopService {
     await channel.invokeMethod('showNotification', {
       'id': 'test',
       'alarm': alarm,
-      'title': '星记 · 提醒测试',
+      'title': alarm ? '星记 · 闹铃测试' : '星记 · 提醒测试',
       'body': '看到这条通知，说明系统通知已送达。',
       'uri': 'xingji://open',
       'xml': toastXml(title: '星记 · 提醒测试', body: '看到这条通知，说明系统通知已送达。'),
@@ -182,6 +199,43 @@ class DesktopService {
     onState();
   }
 
+  Future<Map<String, dynamic>> fetchResourceSnapshot() async {
+    final result = Map<String, dynamic>.from(
+      await channel.invokeMapMethod<String, dynamic>('resourceSnapshot') ?? {},
+    );
+    resourceSnapshot = result;
+    if (result.containsKey('guardRunning')) {
+      guardRunning = result['guardRunning'] == true;
+    }
+    if (result.containsKey('guardState')) {
+      guardState = result['guardState'] as String? ?? guardState;
+    }
+    if (result.containsKey('guardThrottled')) {
+      guardThrottled = result['guardThrottled'] == true;
+    }
+    if (result.containsKey('guardDuplicatesPrevented')) {
+      guardDuplicatesPrevented =
+          (result['guardDuplicatesPrevented'] as num?)?.toInt() ??
+          guardDuplicatesPrevented;
+    }
+    if (result.containsKey('guardLastError')) {
+      guardLastError = result['guardLastError'] as String? ?? '';
+    }
+    final startedAt = (result['guardStartedAt'] as num?)?.toInt() ?? 0;
+    guardStartedAt = startedAt > 0
+        ? DateTime.fromMillisecondsSinceEpoch(startedAt)
+        : null;
+    if (result.containsKey('interruptionFilter')) {
+      interruptionFilter =
+          (result['interruptionFilter'] as num?)?.toInt() ?? interruptionFilter;
+    }
+    if (result.containsKey('alarmVolume')) {
+      alarmVolume = (result['alarmVolume'] as num?)?.toInt() ?? alarmVolume;
+    }
+    onState();
+    return result;
+  }
+
   void _readState(Map<String, dynamic> result) {
     allowed = result['allowed'] == true;
     notificationsAllowed =
@@ -191,9 +245,11 @@ class DesktopService {
     fullScreen = result['fullScreen'] != false;
     alarmChannelAllowed = result['alarmChannelAllowed'] != false;
     alarmChannelHighPriority = result['alarmChannelHighPriority'] != false;
-    alarmVolume = result['alarmVolume'] as int? ?? 0;
-    registrationFailures = result['registrationFailures'] as int? ?? 0;
-    inexactSchedules = result['inexactSchedules'] as int? ?? 0;
+    alarmVolume = (result['alarmVolume'] as num?)?.toInt() ?? 0;
+    interruptionFilter = (result['interruptionFilter'] as num?)?.toInt() ?? 1;
+    registrationFailures =
+        (result['registrationFailures'] as num?)?.toInt() ?? 0;
+    inexactSchedules = (result['inexactSchedules'] as num?)?.toInt() ?? 0;
     manufacturer = result['manufacturer'] as String? ?? '';
     batteryOptimized = result['batteryOptimized'] == true;
     scheduledCount = (result['scheduled'] as num?)?.toInt() ?? 0;
@@ -203,52 +259,48 @@ class DesktopService {
         : null;
     lastRestoreAction = result['lastRestoreAction'] as String? ?? '';
     guardRunning = result['guardRunning'] == true;
+    guardState =
+        result['guardState'] as String? ??
+        (guardRunning ? 'running' : 'stopped');
+    guardThrottled = result['guardThrottled'] == true;
+    guardDuplicatesPrevented =
+        (result['guardDuplicatesPrevented'] as num?)?.toInt() ?? 0;
+    final guardStarted = (result['guardStartedAt'] as num?)?.toInt() ?? 0;
+    guardStartedAt = guardStarted > 0
+        ? DateTime.fromMillisecondsSinceEpoch(guardStarted)
+        : null;
     guardLastError = result['guardLastError'] as String? ?? '';
-    final at = result['nextAt'] as int? ?? 0;
+    final at = (result['nextAt'] as num?)?.toInt() ?? 0;
     nextReminderAt = at > 0 ? DateTime.fromMillisecondsSinceEpoch(at) : null;
     timedTest = Map<String, dynamic>.from(result['timedTest'] as Map? ?? {});
-    systemClockTest = Map<String, dynamic>.from(
-      result['systemClockTest'] as Map? ?? {},
-    );
-    clockReminder = Map<String, dynamic>.from(
-      result['clockReminder'] as Map? ?? {},
-    );
-    clockBackgroundAllowed = result['clockBackgroundAllowed'] == true;
-    clockAvailable = result['clockAvailable'] == true;
-    screenOnAllowed = result['screenOnAllowed'] != false;
-    screenOnHighPriority = result['screenOnHighPriority'] != false;
-    screenOnSound = result['screenOnSound'] != false;
   }
 
   void _updateStatus(Map<String, dynamic> result) {
-    if (Platform.isAndroid) {
+    if (DeviceServices.mobile) {
       final reasons = <String>[
         if (store.getMeta('notifications') == 'false') '本机提醒已暂停',
         if (!notificationsAllowed) '系统通知已关闭',
-        if (alarmMode && !screenOnAllowed) '亮屏提醒通知已关闭',
-        if (alarmMode && screenOnAllowed && !screenOnHighPriority)
-          '亮屏提醒未允许顶部横幅',
-        if (alarmMode && !screenOnSound) '亮屏提醒提示音已关闭',
-        if (alarmNeeded && !clockAvailable) '未找到支持倒计时的时钟',
-        if (alarmNeeded && !clockBackgroundAllowed) '未允许后台调用系统时钟',
+        if (alarmNeeded && !alarmChannelAllowed) '闹铃通知渠道已关闭',
+        if (alarmNeeded && alarmChannelAllowed && !alarmChannelHighPriority)
+          '闹铃渠道未设为高优先级',
         if (!alarmMode && !allowed) '普通提醒渠道已关闭',
         if (!exact) '未允许准时提醒',
-        if (alarmNeeded && alarmVolume == 0) '闹钟音量为零',
+        if (alarmNeeded && alarmVolume == 0) '系统闹钟音量为零',
         if (registrationFailures > 0) '$registrationFailures 项系统登记失败',
         if (exact && inexactSchedules > 0) '$inexactSchedules 项已降级为非精确排程',
       ];
       status = reasons.isNotEmpty
           ? '${alarmNeeded ? '闹铃未就绪' : '提醒未就绪'}：${reasons.join('；')}'
           : '${alarmMode
-                ? '息屏用系统时钟，亮屏用通知提示音'
+                ? '亮屏与息屏默认响闹钟（遵循系统静音/勿扰规则）'
                 : alarmNeeded
-                ? '闹铃事项到点调用系统时钟，其余事项用通知'
+                ? '强提醒事项到点响闹钟，其余事项用普通通知'
                 : '系统提醒已就绪'} · ${result['scheduled'] ?? 0} 项本机计划';
     } else {
       status = allowed
           ? daemonActive
                 ? '后台提醒服务守护中 · $daemonScheduled 项待发'
-          : exact
+                : exact
                 ? '系统提醒已就绪 · ${result['scheduled']} 项待发'
                 : '非精确提醒 · 请在设置中允许“闹钟和提醒”'
           : '系统通知已关闭，请在系统设置中开启';
@@ -258,45 +310,6 @@ class DesktopService {
   Future<void> scheduleTimedTest() async {
     await channel.invokeMethod('scheduleTimedTest');
     await refreshState();
-  }
-
-  Future<void> clockBackgroundSettings() async {
-    await channel.invokeMethod('clockBackgroundSettings');
-    await refreshState();
-  }
-
-  Future<void> screenOnNotificationSettings() =>
-      channel.invokeMethod('screenOnNotificationSettings');
-
-  static String clockFailureText(Object? reason) => switch (reason) {
-    'background_permission_missing' => '未允许后台调用系统时钟',
-    'exact_permission_missing' => '未允许准时提醒',
-    'clock_handler_missing' => '未找到支持倒计时的时钟',
-    'clock_choice_required' => '请先用 10 秒测试选择默认时钟',
-    'clock_launch_denied' => '系统拒绝了时钟调用',
-    'clock_launch_failed' => '时钟调用失败',
-    _ => '尚未确认时钟启动，请复制诊断',
-  };
-
-  Future<void> testSystemClock(String scenario) async {
-    systemClockTest = Map<String, dynamic>.from(
-      await channel.invokeMapMethod<String, dynamic>('testSystemClock', {
-            'scenario': scenario,
-          }) ??
-          {},
-    );
-    onState();
-  }
-
-  Future<void> reportSystemClockTest(String id, String outcome) async {
-    systemClockTest = Map<String, dynamic>.from(
-      await channel.invokeMapMethod<String, dynamic>('reportSystemClockTest', {
-            'id': id,
-            'outcome': outcome,
-          }) ??
-          {},
-    );
-    onState();
   }
 
   Future<void> cancelTimedTest() async {
@@ -344,7 +357,7 @@ class DesktopService {
     }
     // Persisted before the fingerprint short-circuit so readiness survives restarts.
     final forceItems =
-        Platform.isAndroid &&
+        DeviceServices.mobile &&
         records.any((r) {
           final m = r.memo;
           return m.forceAlarm && !m.done && !m.deleted && m.dueAt != null;
@@ -369,6 +382,7 @@ class DesktopService {
     final delivered = (state['delivered'] as List? ?? [])
         .cast<String>()
         .toSet();
+    final snoozed = (state['snoozed'] as List? ?? []).cast<String>().toSet();
     if (daemonEnabled) {
       await refreshDaemon();
       delivered.addAll(_daemonDelivered());
@@ -380,9 +394,8 @@ class DesktopService {
       for (final record in records) {
         final memo = record.memo;
         if (memo.done || memo.deleted || memo.dueAt == null) continue;
-        // Per-memo force alarms bypass the global alarm toggle, quiet hours and
-        // the screen-on notification route. Other platforms keep current behavior.
-        final forceAlarm = Platform.isAndroid && memo.forceAlarm;
+        // Per-memo force alarms bypass quiet hours and global alarm toggle on Android.
+        final forceAlarm = DeviceServices.mobile && memo.forceAlarm;
         final times = memo.snoozedUntil != null
             ? [memo.snoozedUntil!]
             : memo.reminderOffsets
@@ -391,6 +404,7 @@ class DesktopService {
                     (offset) => memo.dueAt!.subtract(Duration(minutes: offset)),
                   )
                   .toList();
+        final seenFireMillis = <int>{};
         for (var index = 0; index < times.length; index++) {
           var fire = times[index].toLocal();
           if (quiet && !forceAlarm && (fire.hour >= 22 || fire.hour < 8)) {
@@ -401,6 +415,8 @@ class DesktopService {
               8,
             );
           }
+          // Deduplicate multiple offsets that collapse onto the same 08:00 post-quiet instant.
+          if (!seenFireMillis.add(fire.millisecondsSinceEpoch)) continue;
           final id =
               '${record.packet.operationId.replaceAll('-', '').substring(0, 12)}$index';
           final previous = old[id];
@@ -426,7 +442,6 @@ class DesktopService {
               'uri': uri,
               'actions': true,
               'alarm': alarmMode || forceAlarm,
-              'systemClock': alarmMode || forceAlarm,
               'forceAlarm': forceAlarm,
               'xml': toastXml(
                 title: showTitles ? memo.title : '星记 · 有一项备忘录到期',
@@ -436,7 +451,7 @@ class DesktopService {
               ),
             });
           } else {
-            if (delivered.contains(id)) handled = 1;
+            if (delivered.contains(id) || snoozed.contains(id)) handled = 1;
             if (handled == 0 &&
                 (previous == null || now.difference(fire).inMinutes >= 5)) {
               overdueIds.add(memo.id);
@@ -455,7 +470,7 @@ class DesktopService {
       }
     }
     schedule.sort((a, b) => (a['at'] as int).compareTo(b['at'] as int));
-    final limit = Platform.isAndroid ? 480 : 512;
+    final limit = DeviceServices.mobile ? 480 : 512;
     final bounded = schedule.take(limit).toList();
     final activeIds = next.map((r) => r['id']).toSet();
     if (daemonEnabled) {
@@ -597,7 +612,9 @@ class DesktopService {
   Set<String> _daemonDelivered() {
     if (daemonDir.isEmpty) return {};
     try {
-      final file = File('$daemonDir${Platform.pathSeparator}reminder_delivered.json');
+      final file = File(
+        '$daemonDir${Platform.pathSeparator}reminder_delivered.json',
+      );
       if (!file.existsSync()) return {};
       final decoded = jsonDecode(file.readAsStringSync());
       final ids = decoded is Map ? decoded['ids'] : null;
@@ -632,6 +649,7 @@ class DesktopService {
       // Best-effort native window control.
     }
   }
+
   Future<void> setStartup(bool enabled) =>
       channel.invokeMethod('startup', {'enabled': enabled});
   Future<void> openNotificationSettings() =>
@@ -692,7 +710,7 @@ class DesktopService {
         vendorKey: 'xiaomi',
         displayName: '小米 / 红米（澎湃 OS / MIUI）',
         buttonLabel: '打开自启动设置',
-        tip: '请开启「自启动」并将省电策略设为「无限制」；若开启闹铃提醒，另在「其他权限」允许「后台弹出界面」。',
+        tip: '请开启「自启动」、将省电策略设为「无限制」，并在「其他权限」允许「锁屏显示」（锁屏全屏闹铃需要）。',
       );
     }
     if (m.contains('huawei') || m.contains('honor')) {

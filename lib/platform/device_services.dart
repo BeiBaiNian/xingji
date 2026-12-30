@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
@@ -13,7 +14,9 @@ import 'image_processing.dart';
 /// in VaultCrypto; these wrappers never leave the originating device.
 class DeviceServices {
   static const channel = MethodChannel('xingji/device');
-  static bool get mobile => Platform.isAndroid;
+  @visibleForTesting
+  static bool? debugMobileOverride;
+  static bool get mobile => debugMobileOverride ?? Platform.isAndroid;
   static String get protection => mobile ? 'Android Keystore' : 'Windows DPAPI';
 
   static Future<String> dataDirectory() async => mobile

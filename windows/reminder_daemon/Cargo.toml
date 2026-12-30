@@ -1,6 +1,6 @@
 [package]
 name = "xingji_reminder"
-version = "0.5.2"
+version = "0.5.3"
 edition = "2021"
 description = "星记后台提醒服务"
 publish = false

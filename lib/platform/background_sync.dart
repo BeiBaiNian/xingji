@@ -77,7 +77,7 @@ Future<void> runBackgroundSync() async {
       _authenticated(store, crypto),
       enabled: store.getMeta('notifications') != 'false',
       showTitles: store.getMeta('show_titles') == 'true',
-      quiet: store.getMeta('quiet') == 'true',
+      quiet: store.getMeta('quiet') != 'false',
       force: true,
     );
     success = !sync.hasError && sync.lastSuccess != null;

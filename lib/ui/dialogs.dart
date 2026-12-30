@@ -1109,7 +1109,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                       MaxImagesPerMemoControl(app: app),
                     ]),
                     tab([
-                      title('星记 ${appBuildName ?? '0.5.2'} · Windows'),
+                      title('星记 ${appBuildName ?? '0.5.3'} · Windows'),
                       info('本地资料目录', app.dataDirectory, copy: true),
                       info('设备 ID', app.store.deviceId, copy: true),
                       info('同步游标', '${app.store.cursor}'),

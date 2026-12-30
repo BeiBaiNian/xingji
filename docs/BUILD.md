@@ -55,7 +55,7 @@ flutter analyze --no-pub
 flutter test --no-pub --concurrency=1
 ```
 
-单独回归编辑器和本机图片，可运行 `flutter test --no-pub test/image_attachment_test.dart test/workflow_test.dart`。原生剪贴板、通知送达和系统时钟交接分别在对应平台核对。
+单独回归编辑器和本机图片，可运行 `flutter test --no-pub test/image_attachment_test.dart test/workflow_test.dart`。原生剪贴板、通知送达与 Android 原生闹铃分别在对应平台核对。
 
 ### PostgreSQL 与 TLS
 
@@ -77,7 +77,7 @@ try {
 | --- | --- |
 | Windows 通知 | [QA 入口](../tool/qa_main.dart)用 `XINGJI_QA_PROFILE` 指定独立测试目录，两次运行分别安排通知和检查通知历史。该入口与正式程序共用通知身份，测试后使用正式入口重新构建。 |
 | Windows 界面 | [预览生成器](../tool/seed_preview_test.dart)在 `XINGJI_UI_PROFILE` 指定的全新测试目录创建虚构资料，目录需位于仓库的 `.test-data/`（或同级工作区 `.test-data/`）下。启动应用时用 `--data-dir=` 指向该目录。 |
-| Android 原生提醒 | 加载 Android 环境，启动一台专用测试模拟器后运行 `.\tool\test_android_reminders.ps1 -Serial (adb -e get-serialno)`。脚本会安装测试 APK 并替换测试提醒。10 秒测试验证前台时钟请求，30 秒测试经过正式排程和 Receiver。[原生测试脚本](../tool/test_android_reminders.ps1) |
+| Android 原生提醒 | 加载 Android 环境，启动一台专用测试模拟器后运行 `.\tool\test_android_reminders.ps1 -Serial (adb -e get-serialno)`。脚本会安装测试 APK 并验证 30 秒精确闹钟、原生响铃、延后、重启熔断与资源监控快照。[原生测试脚本](../tool/test_android_reminders.ps1) |
 | Android 升级与互通 | [升级夹具](../tool/android_upgrade_test.dart)验证同签名升级后的测试资料，[互通测试入口](../tool/android_qa.dart)验证 Keystore、备份、同步与排程。真机听感和厂商权限需在真机上逐项确认。 |
 
 复建旧版 Android 测试环境时，可使用 `system-images;android-26;google_apis;x86_64` 镜像，并在测试 AVD 的 `config.ini` 中将 `hw.mainKeys` 设为 `no`，以启用虚拟导航栏。启动模拟器和执行测试的两个终端均需先加载 `. .\tool\android_env.ps1`。

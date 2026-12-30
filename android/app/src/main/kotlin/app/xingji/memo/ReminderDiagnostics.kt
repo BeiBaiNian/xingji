@@ -33,9 +33,9 @@ object ReminderDiagnostics {
             test.put("stage", stage).put("updatedAt", now)
             if (stage == "schedule_submitted" || stage == "registration_failed") test.put("mode", detail)
             if (stage == "receiver_received") test.put("receivedAt", now)
-            if (stage == "reminder_route") test.put("route", detail)
-            if (stage == "clock_reminder_sent") test.put("clockRequestedAt", now).remove("clockReason")
-            if (stage == "clock_reminder_failed") test.put("clockReason", detail)
+            if (stage == "service_foreground") test.put("foregroundAt", now)
+            if (stage == "dnd_total_silence") test.put("dndSkipped", true)
+            if (stage == "audio_skipped") test.put("audioSkipped", detail)
             if (stage == "playback_started") { test.put("startedAt", now); test.remove("stoppedAt"); test.remove("reason") }
             if (stage == "stopped") test.put("stoppedAt", now).put("reason", detail)
             error?.let { test.put("error", it.javaClass.simpleName) }
@@ -60,8 +60,7 @@ object ReminderDiagnostics {
             .put("sdk", Build.VERSION.SDK_INT).put("android", Build.VERSION.RELEASE)
             .put("osBuild", Build.DISPLAY).put("timezone", TimeZone.getDefault().id)
             .put("manufacturer", Build.MANUFACTURER).put("model", Build.MODEL)
-            .put("state", JSONObject(Reminders.state(c).filterKeys { it != "delivered" && it != "systemClockTest" }))
-            .put("systemClockTest", SystemClockTest.diagnostics(c))
+            .put("state", JSONObject(Reminders.state(c).filterKeys { it != "delivered" && it != "snoozed" }))
             .put("eventLimit", 10).put("events", recent).toString(2)
     }
 }

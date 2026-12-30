@@ -5,10 +5,9 @@ import 'package:flutter/services.dart';
 
 import '../core/app_controller.dart';
 import '../core/sync_engine.dart';
-import '../platform/desktop_service.dart';
 import 'dialogs.dart';
 import 'mobile_background_guard_panel.dart';
-import 'system_clock_test_panel.dart';
+import 'mobile_resource_monitor_page.dart';
 import 'theme.dart';
 
 class MobileSettings extends StatefulWidget {
@@ -68,41 +67,39 @@ class _MobileSettingsState extends State<MobileSettings>
     if (at == null) return '';
     final submitted = result['mode'] != 'failed';
     final received = result['receivedAt'] as int?;
+    final foregroundAt = result['foregroundAt'] as int?;
     final started = result['startedAt'] as int?;
-    final clockRequested = result['clockRequestedAt'] as int?;
-    final screenOn = result['route'] == 'screen_on_notification';
     final stage = result['stage'];
+    final dndSkipped = result['dndSkipped'] == true;
+    final audioSkipped = result['audioSkipped'] as String?;
     final snoozed = result['reason'] == 'snoozed' && started == null;
-    return '事项链路测试 ${timeOf(at)}\n'
+    return '30 秒闹铃链路测试 ${timeOf(at)}\n'
         '排程：${submitted
             ? result['mode'] == 'inexact'
                   ? '非精确提交'
-                  : '已提交'
+                  : '已提交（系统精确闹钟）'
             : '登记失败'} · 触发：${received != null ? '已收到' : '等待'} · '
-        '${screenOn
-            ? '亮屏通知：${stage == 'notification_posted'
-                  ? '已发出'
-                  : stage == 'notification_blocked'
-                  ? '被系统设置阻止'
-                  : '等待'}'
-            : clockRequested != null
-            ? '系统时钟：请求已发出，实际响铃待确认'
-            : '播放：${started != null ? '已开始' : '未开始'}'}'
-        '${clockRequested != null ? '（交接偏差 ${((clockRequested - at) / 1000).toStringAsFixed(1)} 秒）' : ''}'
-        '${started != null ? '（偏差 ${((started - at) / 1000).toStringAsFixed(1)} 秒）' : ''}'
+        '${dndSkipped
+            ? '系统完全静音勿扰：已静默留痕'
+            : started != null
+            ? '响铃：已开始（偏差 ${((started - at) / 1000).toStringAsFixed(1)} 秒）'
+            : foregroundAt != null
+            ? '告警界面已弹出${audioSkipped == 'alarm_volume_zero'
+                  ? '（闹钟音量为 0，仅振动）'
+                  : audioSkipped == 'in_call'
+                  ? '（通话中仅振动）'
+                  : ''}'
+            : '响铃：等待'}'
         '${stage == 'test_cancelled' ? '\n测试已取消' : ''}'
-        '${stage == 'notification_posted' && !screenOn ? '\n已降级为普通通知，请查看诊断与权限' : ''}'
+        '${stage == 'notification_posted' && !dndSkipped ? '\n已降级为普通通知，请检查闹铃渠道与精确闹钟权限' : ''}'
         '${snoozed
-            ? '\n已延后，等待下一次定时触发'
+            ? '\n已延后 10 分钟，等待下一次触发'
             : result['stoppedAt'] != null
-            ? started != null
-                  ? '\n铃声已停止'
-                  : result['reason'] == 'audio focus denied'
-                  ? '\n未能播放：系统拒绝音频焦点，已停止本次尝试'
-                  : '\n未开始播放，本次尝试已结束'
+            ? started != null || foregroundAt != null
+                  ? '\n本轮闹铃已结束'
+                  : '\n未开始响铃，请复制诊断排查'
             : ''}'
-        '${result['clockReason'] != null ? '\n${DesktopService.clockFailureText(result['clockReason'])}' : ''}'
-        '${!screenOn && started == null && clockRequested == null && DateTime.now().millisecondsSinceEpoch > at + 10000 ? '\n尚未确认播放，请复制诊断排查' : ''}';
+        '${stage != 'test_cancelled' && !dndSkipped && started == null && foregroundAt == null && DateTime.now().millisecondsSinceEpoch > at + 10000 ? '\n尚未确认到达，请检查自启动与电池无限制并复制诊断' : ''}';
   }
 
   Future<void> action(Future<void> Function() work) async {
@@ -112,8 +109,9 @@ class _MobileSettingsState extends State<MobileSettings>
       await work();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(safeError(e))));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(safeError(e))));
       }
     } finally {
       if (mounted) setState(() => busy = false);
@@ -149,6 +147,7 @@ class _MobileSettingsState extends State<MobileSettings>
       children: children,
     ),
   );
+
   Widget text(String value) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 8),
     child: Align(
@@ -159,6 +158,7 @@ class _MobileSettingsState extends State<MobileSettings>
       ),
     ),
   );
+
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: app,
@@ -282,8 +282,8 @@ class _MobileSettingsState extends State<MobileSettings>
                 SwitchListTile.adaptive(
                   key: const Key('alarm-reminders'),
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('息屏时系统时钟响铃'),
-                  subtitle: const Text('亮屏时使用顶部通知和一次提示音'),
+                  title: const Text('到点自动响闹钟'),
+                  subtitle: const Text('默认开启 · 亮屏与息屏均按手机系统闹钟铃声与静音/勿扰规则响铃'),
                   value: app.alarmReminders,
                   onChanged: busy
                       ? null
@@ -291,30 +291,8 @@ class _MobileSettingsState extends State<MobileSettings>
                 ),
                 if (app.alarmReminders || app.hasForceAlarmMemos) ...[
                   text(
-                    '到点时按手机屏幕状态选择：息屏交给系统时钟启动 1 秒倒计时；亮屏时，无论在星记、其他应用或已划走星记，都显示通知并播放一次提示音。单独开启「闹铃提醒」的事项亮屏也会调用系统时钟，且不参与夜间免打扰顺延。关闭提醒不会完成备忘录。',
+                    '设好提醒时间保存后，默认使用 Android 最高优先级系统闹钟调度。无论亮屏还是息屏，到点均以系统默认闹钟铃声与系统闹钟音量响铃：普通静音/振动与勿扰模式完全遵循手机系统闹钟规则，星记不额外干预；关闭闹铃不会完成备忘录。',
                   ),
-                  if (!app.desktop.clockBackgroundAllowed) ...[
-                    text(
-                      '后台调用需要 Android 的“显示在其他应用上层”授权。请在系统设置中找到星记并允许；星记不绘制悬浮窗。缺少授权时，后台只能保留普通提醒。',
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: () =>
-                          action(app.desktop.clockBackgroundSettings),
-                      icon: const Icon(Icons.alarm_on_outlined),
-                      label: const Text('允许后台调用时钟'),
-                    ),
-                  ],
-                  if (!app.desktop.clockAvailable)
-                    text(
-                      '尚未找到支持倒计时的时钟，请先确认手机时钟已启用，再试下方「高级排障与机型测试」中的 10 秒测试。',
-                    ),
-                  OutlinedButton.icon(
-                    onPressed: () =>
-                        action(app.desktop.screenOnNotificationSettings),
-                    icon: const Icon(Icons.notifications_outlined),
-                    label: const Text('亮屏通知设置'),
-                  ),
-                  text('亮屏提醒使用通知音量。请允许“亮屏提醒”的声音和顶部横幅；静音、勿扰及系统通知设置仍然生效。'),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
@@ -326,7 +304,12 @@ class _MobileSettingsState extends State<MobileSettings>
                                 await app.desktop.scheduleTimedTest();
                                 _watchTest();
                               }),
-                        child: const Text('30 秒后事项测试'),
+                        child: const Text('30 秒后闹铃测试'),
+                      ),
+                      OutlinedButton(
+                        onPressed: () =>
+                            action(app.desktop.alarmChannelSettings),
+                        child: const Text('闹铃通知渠道'),
                       ),
                       TextButton(
                         onPressed: () => action(app.desktop.alarmSoundSettings),
@@ -334,10 +317,7 @@ class _MobileSettingsState extends State<MobileSettings>
                       ),
                     ],
                   ),
-                  text(
-                    '此测试与真实事项使用相同的系统排程和后台时钟调用。点击后可切换其他应用或锁屏等待，不会新增备忘录。10 秒系统时钟测试只验证前台交接。',
-                  ),
-                  text('到点前改期、完成、删除或关闭本机提醒会撤销排程；已经交给时钟的那轮倒计时或铃声，请在时钟中关闭。'),
+                  text('此测试与真实备忘录使用同一套系统精确闹钟和响铃链路。点击后可直接划掉星记或锁屏等待，不会新增备忘录。'),
                   if (testStatus.isNotEmpty) ...[
                     text(testStatus),
                     TextButton(
@@ -345,14 +325,6 @@ class _MobileSettingsState extends State<MobileSettings>
                       child: const Text('取消定时测试'),
                     ),
                   ],
-                  if (app.desktop.clockReminder.isNotEmpty)
-                    text(
-                      '最近息屏时钟交接：${app.desktop.clockReminder['status'] == 'request_sent'
-                          ? '请求已发送给系统时钟，实际响铃待确认'
-                          : app.desktop.clockReminder['status'] == 'requesting'
-                          ? '尚未确认请求是否发出，请复制诊断'
-                          : DesktopService.clockFailureText(app.desktop.clockReminder['reason'])}',
-                    ),
                 ],
                 SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
@@ -365,16 +337,17 @@ class _MobileSettingsState extends State<MobileSettings>
                 SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('通知显示标题'),
-                  subtitle: const Text('开启后标题会出现在通知和系统时钟中'),
+                  subtitle: const Text('开启后标题会出现在闹铃与通知界面中'),
                   value: app.showTitles,
                   onChanged: busy
                       ? null
                       : (v) => action(() => app.setting('show_titles', v)),
                 ),
                 SwitchListTile.adaptive(
+                  key: const Key('setting-quiet-hours'),
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('夜间静默'),
-                  subtitle: const Text('22:00—08:00 的提醒顺延到 08:00'),
+                  title: const Text('夜间勿扰'),
+                  subtitle: const Text('默认开启 · 22:00—08:00 的普通提醒顺延到 08:00（可手动关闭）'),
                   value: app.quiet,
                   onChanged: busy
                       ? null
@@ -400,7 +373,7 @@ class _MobileSettingsState extends State<MobileSettings>
                       ),
                     OutlinedButton(
                       onPressed: () => action(app.desktop.test),
-                      child: const Text('测试通知'),
+                      child: const Text('测试普通通知'),
                     ),
                     TextButton(
                       onPressed: () => action(() => app.schedule(force: true)),
@@ -409,7 +382,6 @@ class _MobileSettingsState extends State<MobileSettings>
                   ],
                 ),
                 text('已同步并登记的提醒可离线工作。手机关机、强行停止、关闭通知或厂商省电策略可能影响送达；重新打开会检查并补排。'),
-                text('计划数来自星记保存的日期排程；到点才创建系统倒计时。“请求已发送”不代表已经响铃，实际声音以手机时钟为准。'),
                 Wrap(
                   spacing: 8,
                   children: [
@@ -424,24 +396,77 @@ class _MobileSettingsState extends State<MobileSettings>
                   ],
                 ),
                 const Divider(height: 24),
-                ExpansionTile(
-                  key: const Key('advanced-clock-test'),
-                  tilePadding: EdgeInsets.zero,
-                  childrenPadding: const EdgeInsets.only(top: 4, bottom: 8),
-                  initiallyExpanded:
-                      app.desktop.systemClockTest['status'] != null,
+                ListTile(
+                  key: const Key('settings-open-resource-monitor'),
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    Icons.monitor_heart_outlined,
+                    color: colorsOf(context).cyan,
+                  ),
                   title: const Text(
-                    '高级排障与机型测试',
+                    '后台守护与资源监控',
                     style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
                   ),
                   subtitle: Text(
-                    '10 秒系统时钟交接测试与最近 10 条诊断',
+                    '查看守护启停、单实例防重复计数、整 App 进程/内存与电量策略',
                     style: TextStyle(
                       fontSize: 12,
                       color: colorsOf(context).muted,
                     ),
                   ),
-                  children: [SystemClockTestPanel(desktop: app.desktop)],
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => MobileResourceMonitorPage(app: app),
+                    ),
+                  ),
+                ),
+                ExpansionTile(
+                  key: const Key('advanced-diagnostics'),
+                  tilePadding: EdgeInsets.zero,
+                  childrenPadding: const EdgeInsets.only(top: 4, bottom: 8),
+                  title: const Text(
+                    '高级排障与诊断',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text(
+                    '导出最近 10 条提醒事件与设备状态摘要（不含标题正文）',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: colorsOf(context).muted,
+                    ),
+                  ),
+                  children: [
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        key: const Key('copy-reminder-diagnostics'),
+                        onPressed: busy
+                            ? null
+                            : () => action(() async {
+                                final report = await app.desktop
+                                    .reminderDiagnostics();
+                                if (report.isEmpty) {
+                                  throw StateError('empty diagnostics');
+                                }
+                                await Clipboard.setData(
+                                  ClipboardData(text: report),
+                                );
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                        '已复制最近 10 条事件与状态摘要，不含事项标题正文',
+                                      ),
+                                    ),
+                                  );
+                                }
+                              }),
+                        icon: const Icon(Icons.copy_outlined),
+                        label: const Text('复制最近 10 条诊断'),
+                      ),
+                    ),
+                  ],
                 ),
               ]),
               section('安全与备份', Icons.shield_outlined, [
@@ -538,7 +563,7 @@ class _MobileSettingsState extends State<MobileSettings>
                   value: app.darkMode,
                   onChanged: (_) => app.toggleTheme(),
                 ),
-                text('星记 ${appBuildName ?? '0.5.2'} · Android\n兼容 Android 8.0 及以上'),
+                text('星记 ${appBuildName ?? '0.5.3'} · Android\n兼容 Android 8.0 及以上'),
                 TextButton(
                   onPressed: () => showLicensePage(
                     context: context,

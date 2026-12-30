@@ -1,7 +1,6 @@
 package app.xingji.memo
 
 import android.content.Intent
-import android.os.Bundle
 import android.view.KeyEvent
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -23,12 +22,10 @@ class MainActivity : FlutterActivity() {
     override fun onResume() {
         super.onResume()
         foregroundActivity = this
-        SystemClockTest.lifecycle(this, true)
         SyncCoordinator.foreground = true
         SyncCoordinator.stopBackground?.invoke()
     }
     override fun onPause() {
-        SystemClockTest.lifecycle(this, false)
         if (foregroundActivity === this) foregroundActivity = null
         super.onPause()
     }

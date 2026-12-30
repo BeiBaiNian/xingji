@@ -1,6 +1,6 @@
 ---
 date: "2026-11-18"
-updated: "2026-12-17"
+updated: "2026-12-30"
 ---
 
 # 星记开发交接
@@ -42,15 +42,27 @@ Windows 桌面端仅保留 `Ctrl+V` 粘贴图片，不设文件选择入口：�
 
 | Android 排程 | 到点行为 |
 | --- | --- |
-| 事项单独开启闹铃 | 全局时钟开关和夜间静默均让位于事项时间。亮屏、息屏都请求系统时钟启动 1 秒倒计时。 |
-| 普通事项开启全局时钟提醒 | 亮屏通过通知渠道给出一次提示音，息屏交给系统时钟。 |
-| 仅开启本机提醒 | 走普通通知，遵循静默时段。 |
+| 默认开启「到点自动响闹钟」 | 亮屏与息屏统一由 `AlarmManager.setAlarmClock` 唤醒并启动原生 `AlarmPlaybackService`（`USAGE_ALARM` 遵循系统静音与勿扰规则）；夜间勿扰（22:00—08:00）默认开启可手动关闭。 |
+| 单条事项开启「不受夜间勿扰顺延」 | 即使处于夜间勿扰时段或全局关闭闹钟，仍按设定时间准时响闹钟。 |
+| 关闭「到点自动响闹钟」 | 走普通通知，遵循夜间勿扰顺延。 |
 
-`AlarmManager` 保存完整的触发日期和代次。改期、完成和取消要撤销旧排程，接收端再核对到点时间。时钟交接按事项和触发时刻去重，`request_sent` 仅表示请求已发出。Android 10 及以上在后台启动时钟涉及系统授权，失败时回退至普通通知。重启后恢复未来排程，错过的事项补普通通知。[排程与通知](../android/app/src/main/kotlin/app/xingji/memo/Reminders.kt) · [系统时钟交接](../android/app/src/main/kotlin/app/xingji/memo/SystemClockReminders.kt)
+`AlarmManager` 保存完整的触发日期和代次（Android 13+ 声明 `USE_EXACT_ALARM`，Android 12 使用 `SCHEDULE_EXACT_ALARM`）。改期、完成和取消撤销旧排程，接收端核对到点时间与早到重排上限。重启后恢复未来排程，错过的事项按防风暴策略（`<=2` 条且 `<5` 分钟逐条、否则单条汇总）补普通提示；设置页提供 4 项核心权限体检卡、电池无限制与主流厂商自启动直达，支持默认关闭的单进程防叠加常驻守护服务 `ReminderGuardService`（含持久化重启熔断器）以及零权限按需采样的「后台守护与资源监控」页。[排程与通知](../android/app/src/main/kotlin/app/xingji/memo/Reminders.kt) · [原生闹铃播放](../android/app/src/main/kotlin/app/xingji/memo/AlarmPlaybackService.kt) · [电池与厂商设置](../android/app/src/main/kotlin/app/xingji/memo/OemBackgroundSettings.kt) · [可选常驻守护](../android/app/src/main/kotlin/app/xingji/memo/ReminderGuardService.kt) · [资源监控采集](../android/app/src/main/kotlin/app/xingji/memo/AppResourceMonitor.kt)
 
-Windows 的通知、托盘和协议激活由原生桥接处理。通知动作要匹配当前排程，锁定后操作需要先解锁。Android 后台补同步使用 JobScheduler，和前台同步共用互斥控制。
+Windows 采用主界面 `xingji.exe`（关闭即清密退进程）+ 独立极轻 Rust 原生守护 `xingji_reminder.exe`（任务管理器显示“星记后台提醒服务”，仅读 DPAPI 加密排程快照，零密钥接触）架构，由守护进程统一托管托盘、全局热键 `Ctrl+Shift+N`、内核定时器准时弹窗及休眠/开机逾期汇总；通知动作要匹配当前排程，锁定后操作需要先解锁。Android 后台补同步使用 JobScheduler，和前台同步共用互斥控制。
 
 ## 发布与验收记录
+
+### 2026-12-29–30 体验与双端后台守护升级（0.5.2 后续迭代）
+
+已完成 Phase 1–4 全部开发、回归测试、CI 验证与双端打包，不改变 SQLite v3 表结构、密文格式 v1 与 PostgreSQL v2 同步协议：
+
+| 阶段与提交 | 已交付内容与核对结果 |
+| --- | --- |
+| Phase 1 · Markdown / 图片 / 保存提醒（`317a63c`） | 正文默认使用纯 Dart `package:markdown` 渲染（兼容中文标点紧贴 `**`、禁用远端图与原始 HTML、外链协议白名单）、编辑态轻量高亮与预览、卡片/历史摘要清理；精简图片区常驻小字，每条图片上限支持在设置页 `1–50` 自定义且下调上限只读兼容已有超限图；新建未设提醒保存前提供快捷预设/日期时间连选轻提示（含 `scrollable: true` 窄屏软键盘适配）。 |
+| Phase 2 · Windows 一体化无边框顶栏（`9a5458c`） | 零第三方插件改造 Win32/DWM 非客户区（保留 Win11 圆角、阴影与贴靠），用单行 48px `DesktopTitleBar` 融合主工作区与解锁页，消除双顶栏与启动闪色。 |
+| Phase 3 · Windows Rust 原生后台守护（`3be2804`） | 新增独立 `xingji_reminder.exe`（~281 KB，`FileDescription = 星记后台提醒服务`，零用户运行依赖）；DPAPI 加密快照 + `MsgWaitForMultipleObjects` 零轮询调度 + 逾期防风暴汇总 + 托盘/热键无缝移交 + Inno Setup 覆盖升级停服与卸载清理；修复停止服务自动复活与热键竞态。Win11 实机验收：30s 静置私有内存 1.39 MB、CPU 0.0%、定时 Toast 偏差 +31 ms、关窗热键移交 99 ms（竞争态恢复 26 ms、冷重启 37 ms）。 |
+| Phase 4A/4B · Android 后台守护与体检（`1d4fa78`、`1743a26`） | 新增「设置 → 系统提醒」顶部后台守护体检卡（回前台自动刷新）、一键电池优化无限制与小米/华为/OPPO/vivo/三星厂商自启动直达、`RestoreReceiver` 开机逾期防风暴汇总与恢复回执；另提供默认关闭的可选纯 Kotlin `specialUse` 前台守护服务 `ReminderGuardService`（零 Flutter 引擎、零主密码、静默可折叠常驻状态通知，Android 12+/15+ 受限时安全降级）。 |
+| 自动检查（2026-12-30） | `flutter analyze --no-pub` 0 问题；`flutter test --no-pub --concurrency=1` 95 通过 / 0 失败（5 项 PG 集成默认跳过）；`cargo test` 13 通过 / 0 失败；Windows Release（EXE/ZIP）与 Android Debug/Release APK 构建通过。 |
 
 ### 0.5.2 · 2026-12-17
 

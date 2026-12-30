@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,6 +8,7 @@ import '../core/app_controller.dart';
 import '../core/models.dart';
 import '../core/sync_engine.dart';
 import '../platform/desktop_service.dart';
+import '../platform/device_services.dart';
 import 'markdown_view.dart';
 import 'memo_images.dart';
 import 'memo_options.dart';
@@ -830,26 +830,84 @@ class _MemoEditorState extends State<MemoEditor> {
                               '时区：${draft.timezone} · 日期和时间均可单独调整',
                               style: TextStyle(fontSize: 12, color: c.muted),
                             ),
-                            if (Platform.isAndroid)
-                              SwitchListTile.adaptive(
-                                key: const Key('memo-force-alarm'),
-                                contentPadding: EdgeInsets.zero,
-                                title: const Text('闹铃提醒'),
-                                subtitle: Text(
-                                  draft.dueAt == null
-                                      ? '先选择提醒日期和时间，再开启闹铃（仅 Android 生效）'
-                                      : '到点后亮屏、息屏都调用系统时钟响铃，不参与夜间免打扰顺延 · 仅 Android 生效',
+                            if (DeviceServices.mobile &&
+                                app.quiet &&
+                                !draft.forceAlarm &&
+                                draft.dueAt != null &&
+                                (draft.snoozedUntil != null
+                                        ? [draft.snoozedUntil!]
+                                        : draft.reminderOffsets
+                                              .toSet()
+                                              .map(
+                                                (offset) => draft.dueAt!
+                                                    .subtract(
+                                                      Duration(minutes: offset),
+                                                    ),
+                                              ))
+                                    .any((t) {
+                                      final local = t.toLocal();
+                                      return local.hour >= 22 || local.hour < 8;
+                                    }))
+                              Padding(
+                                key: const Key('memo-quiet-hours-notice'),
+                                padding: const EdgeInsets.only(top: 10),
+                                child: Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0x18D97706),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: const Color(0x66D97706),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    '当前已开启「夜间勿扰（22:00—08:00）」，此提醒将顺延至 08:00；如需夜间按时响闹钟，可开启下方「不受夜间勿扰顺延」或在设置中关闭夜间勿扰。',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: c.ink,
+                                    ),
+                                  ),
                                 ),
-                                value: draft.forceAlarm,
-                                onChanged: draft.dueAt == null
-                                    ? null
-                                    : (v) => edit({'force_alarm': v}),
                               ),
-                            if (!app.desktop.ready || !app.desktop.allowed)
+                            if (DeviceServices.mobile)
+                              Material(
+                                type: MaterialType.transparency,
+                                child: SwitchListTile.adaptive(
+                                  key: const Key('memo-force-alarm'),
+                                  contentPadding: EdgeInsets.zero,
+                                  title: const Text('不受夜间勿扰顺延'),
+                                  subtitle: Text(
+                                    draft.dueAt == null
+                                        ? '先选择提醒日期和时间，再按需开启夜间强提醒（仅 Android 生效）'
+                                        : '开启后即使在 22:00—08:00 夜间勿扰时段也按设定时间响闹钟；关闭全局闹钟时此条仍响闹钟',
+                                  ),
+                                  value: draft.forceAlarm,
+                                  onChanged: draft.dueAt == null
+                                      ? null
+                                      : (v) => edit({'force_alarm': v}),
+                                ),
+                              ),
+                            if (!app.desktop.ready ||
+                                (DeviceServices.mobile
+                                    ? (!app.desktop.notificationsAllowed ||
+                                          !app.desktop.exact ||
+                                          ((app.desktop.alarmMode ||
+                                                  draft.forceAlarm)
+                                              ? (!app.desktop.alarmChannelAllowed ||
+                                                    !app.desktop.alarmChannelHighPriority)
+                                              : !app.desktop.allowed))
+                                    : !app.desktop.allowed))
                               Padding(
                                 padding: const EdgeInsets.only(top: 8),
                                 child: Text(
-                                  app.desktop.status,
+                                  DeviceServices.mobile &&
+                                          (app.desktop.alarmMode ||
+                                              draft.forceAlarm) &&
+                                          (!app.desktop.alarmChannelAllowed ||
+                                              !app.desktop.alarmChannelHighPriority)
+                                      ? '闹铃通知渠道已关闭或非高优先级，请在设置 → 系统提醒中检查'
+                                      : app.desktop.status,
                                   style: TextStyle(
                                     color: c.danger,
                                     fontSize: 12,

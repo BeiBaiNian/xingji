@@ -344,7 +344,7 @@ void main() {
     expect(scheduledItems, hasLength(1));
     final item = scheduledItems.single as Map;
     expect(item['alarm'], false);
-    expect(item['systemClock'], false);
+    expect(item.containsKey('systemClock'), false);
     expect(item['forceAlarm'], false);
     expect(
       item['at'],
@@ -354,6 +354,74 @@ void main() {
     expect(app.hasForceAlarmMemos, true);
     await app.toggleDone(memo);
     expect(app.hasForceAlarmMemos, false);
+  });
+
+  test('桌面端夜间勿扰默认关闭；Android 端默认开启闹钟与夜间勿扰且多偏移顺延去重', () async {
+    expect(app.quiet, false);
+    expect(app.desktop.alarmMode, false);
+
+    DeviceServices.debugMobileOverride = true;
+    addTearDown(() => DeviceServices.debugMobileOverride = null);
+    expect(app.quiet, true);
+    expect(app.desktop.alarmMode, true);
+
+    final now = DateTime.now();
+    final memo = Memo(
+      title: '夜间多偏移事项',
+      dueAt: DateTime(now.year, now.month, now.day + 1, 23, 30).toUtc(),
+      reminderOffsets: const [0, 30],
+    );
+    final packet = crypto.encrypt(memo);
+    await app.desktop.reconcile(
+      [(memo: memo, packet: packet)],
+      enabled: true,
+      showTitles: false,
+      quiet: app.quiet,
+      force: true,
+    );
+    expect(scheduledItems, hasLength(1));
+    final item = scheduledItems.single as Map;
+    expect(item['alarm'], true);
+    expect(
+      item['at'],
+      DateTime(now.year, now.month, now.day + 2, 8).millisecondsSinceEpoch,
+    );
+  });
+
+  test('原生延后 10 分钟的提醒不会在同步时误报逾期通知', () async {
+    final memo = Memo(
+      title: '原生延后事项',
+      dueAt: DateTime.now().toUtc().subtract(const Duration(minutes: 6)),
+    );
+    final packet = crypto.encrypt(memo);
+    final id = '${packet.operationId.replaceAll('-', '').substring(0, 12)}0';
+    messenger.setMockMethodCallHandler(DesktopService.channel, (call) async {
+      switch (call.method) {
+        case 'notificationState':
+          return {
+            'allowed': true,
+            'exact': true,
+            'scheduled': 1,
+            'delivered': <String>[],
+            'snoozed': [id],
+          };
+        case 'replaceSchedules':
+          return null;
+        case 'showNotification':
+          shown++;
+          return null;
+        default:
+          return null;
+      }
+    });
+    await app.desktop.reconcile(
+      [(memo: memo, packet: packet)],
+      enabled: true,
+      showTitles: false,
+      quiet: false,
+      force: true,
+    );
+    expect(shown, 0);
   });
 
   test('缓存不能掩盖同一操作 ID 的密文篡改', () async {

@@ -24,13 +24,15 @@ class SyncJobService : JobService() {
     private var bridge: DeviceBridge? = null
     private val handler = Handler(Looper.getMainLooper())
     companion object {
-        private const val JOB = 31026
+        internal const val JOB_ID = 31026
+        @Volatile private var active = false
+        fun isRunning(): Boolean = active
         fun configure(c: Context, enabled: Boolean) {
             c.getSharedPreferences("xingji_device", Context.MODE_PRIVATE).edit().putBoolean("background", enabled).apply()
             val jobs = c.getSystemService(JobScheduler::class.java)
-            if (!enabled) { jobs.cancel(JOB); return }
-            if (jobs.getPendingJob(JOB) != null) return
-            jobs.schedule(JobInfo.Builder(JOB, ComponentName(c, SyncJobService::class.java))
+            if (!enabled) { jobs.cancel(JOB_ID); return }
+            if (jobs.getPendingJob(JOB_ID) != null) return
+            jobs.schedule(JobInfo.Builder(JOB_ID, ComponentName(c, SyncJobService::class.java))
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                 .setRequiresBatteryNotLow(true).setPersisted(true)
                 .setPeriodic(15 * 60 * 1000L).build())
@@ -39,6 +41,7 @@ class SyncJobService : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         if (SyncCoordinator.foreground || SyncCoordinator.owner.get() != null) return false
         return try {
+            active = true
             val loader = FlutterInjector.instance().flutterLoader()
             loader.startInitialization(applicationContext)
             loader.ensureInitializationComplete(applicationContext, null)
@@ -55,6 +58,7 @@ class SyncJobService : JobService() {
         } catch (_: Exception) { cleanup(); false }
     }
     private fun cleanup() {
+        active = false
         SyncCoordinator.stopBackground = null
         handler.removeCallbacksAndMessages(null)
         bridge?.close()

@@ -56,13 +56,15 @@ class AppController extends ChangeNotifier {
   bool get remember => store.getMeta('trusted_key') != null;
   bool get notificationsEnabled => store.getMeta('notifications') != 'false';
   bool get showTitles => store.getMeta('show_titles') == 'true';
-  bool get quiet => store.getMeta('quiet') == 'true';
+  bool get quiet => DeviceServices.mobile
+      ? store.getMeta('quiet') != 'false'
+      : store.getMeta('quiet') == 'true';
   bool get startup => store.getMeta('startup') != 'false';
   bool get reminderDaemon => store.getMeta('reminder_daemon') != 'false';
   bool get androidGuardService =>
       store.getMeta('android_guard_service') == 'true';
   bool get backgroundSync => store.getMeta('background_sync') != 'false';
-  bool get alarmReminders => store.getMeta('alarm_reminders') == 'true';
+  bool get alarmReminders => store.getMeta('alarm_reminders') != 'false';
   bool get markdownEnabled => store.getMeta('markdown_enabled') != 'false';
   bool get promptReminderOnNewSave =>
       store.getMeta('prompt_reminder_on_new_save') != 'false';
@@ -246,6 +248,7 @@ class AppController extends ChangeNotifier {
       await DeviceServices.background(false);
     }
     await sync.disconnect();
+    _reminderTimer?.cancel();
     await desktop.waitForPending();
     memos = [];
     _decoded.clear();

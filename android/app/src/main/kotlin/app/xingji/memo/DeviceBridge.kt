@@ -48,11 +48,33 @@ class DeviceBridge(
     private var exportBytes: ByteArray? = null
     private var certificate = false
     var activation = ""
-    private var initialized = false
+    @Volatile private var initialized = false
+    @Volatile private var closed = false
+    private val guardObserver: () -> Unit = {
+        main.post {
+            if (!closed && initialized) {
+                try {
+                    desktop.invokeMethod("guardStateChanged", Reminders.state(context))
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    private fun runAsync(task: () -> Unit) {
+        if (closed) return
+        try {
+            executor.execute {
+                if (!closed) task()
+            }
+        } catch (_: Exception) {
+        }
+    }
 
     init {
-        if (activity != null) executor.execute { BackupImports.recover(importFolder) }
+        if (activity != null) runAsync { BackupImports.recover(importFolder) }
         Reminders.createChannel(context)
+        ReminderGuardService.observe(guardObserver)
         device.setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
@@ -164,7 +186,7 @@ class DeviceBridge(
                         initialized = true
                         val wantsGuard = call.argument<Boolean>("guard")
                         if (wantsGuard != null) {
-                            ReminderGuardService.syncEnabled(context, wantsGuard, fromBackground = activity == null)
+                            ReminderGuardService.syncEnabled(context, wantsGuard, allowStart = activity != null)
                         }
                         val state = Reminders.state(context).toMutableMap()
                         state["activation"] = activation
@@ -172,16 +194,16 @@ class DeviceBridge(
                         result.success(state)
                     }
                     "notificationState" -> result.success(Reminders.state(context))
-                    "clockBackgroundSettings" -> {
-                        check(activity != null)
-                        activity.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                            Uri.parse("package:${context.packageName}")))
-                        result.success(null)
+                    "resourceSnapshot" -> {
+                        runAsync {
+                            try {
+                                val snapshot = AppResourceMonitor.capture(context)
+                                main.post { if (!closed) result.success(snapshot) }
+                            } catch (e: Exception) {
+                                main.post { if (!closed) result.error("resource", "无法读取资源快照，请重试", null) }
+                            }
+                        }
                     }
-                    "testSystemClock" -> result.success(SystemClockTest.start(context, activity,
-                        call.argument<String>("scenario") ?: "screen_on"))
-                    "reportSystemClockTest" -> result.success(SystemClockTest.report(context,
-                        call.argument<String>("id") ?: "", call.argument<String>("outcome") ?: ""))
                     "scheduleTimedTest" -> result.success(Reminders.scheduleTest(context))
                     "cancelTimedTest" -> { Reminders.cancelTest(context); result.success(null) }
                     "reminderDiagnostics" -> result.success(ReminderDiagnostics.export(context))
@@ -204,17 +226,11 @@ class DeviceBridge(
                             .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
                         result.success(null)
                     }
-                    "screenOnNotificationSettings" -> {
-                        context.startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                            .putExtra(Settings.EXTRA_CHANNEL_ID, "xingji_screen_on_reminders")
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        result.success(null)
-                    }
                     "alarmChannelSettings" -> {
+                        AlarmPlaybackService.createChannels(context)
                         activity?.startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
                             .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                            .putExtra(Settings.EXTRA_CHANNEL_ID, "xingji_alarm_playback"))
+                            .putExtra(Settings.EXTRA_CHANNEL_ID, AlarmPlaybackService.CHANNEL))
                         result.success(null)
                     }
                     "appSettings" -> {
@@ -311,12 +327,16 @@ class DeviceBridge(
             return true
         }
         val isCertificate = certificate
-        executor.execute {
+        if (closed) {
+            bytes?.fill(0)
+            return true
+        }
+        runAsync {
             var temporary: File? = null
             try {
                 if (code == 502) {
                     context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(bytes!!) }
-                    main.post { result.success(true) }
+                    main.post { if (!closed) result.success(true) }
                 } else {
                     val destination = if (isCertificate) {
                         val folder = File(context.filesDir, "certificates").apply { mkdirs() }
@@ -336,19 +356,19 @@ class DeviceBridge(
                             }
                         }
                     }
-                    main.post { result.success(destination.absolutePath) }
+                    main.post { if (!closed) result.success(destination.absolutePath) }
                     temporary = null
                 }
             } catch (_: Exception) {
                 temporary?.let { if (isCertificate) it.delete() else BackupImports.release(it, owner) }
-                main.post { result.error("file", "文件无法读取或保存，或超过大小限制", null) }
+                main.post { if (!closed) result.error("file", "文件无法读取或保存，或超过大小限制", null) }
             } finally { bytes?.fill(0) }
         }
         return true
     }
 
     private fun readImage(uri: Uri, result: MethodChannel.Result) {
-        executor.execute {
+        runAsync {
             try {
                 require(uri.scheme == ContentResolver.SCHEME_CONTENT)
                 val bytes = context.contentResolver.openInputStream(uri)!!.use { input ->
@@ -362,18 +382,26 @@ class DeviceBridge(
                     }
                     output.toByteArray()
                 }
-                main.post { result.success(bytes) }
+                main.post { if (!closed) result.success(bytes) }
             } catch (_: Exception) {
-                main.post { result.error("image", "图片无法读取，请选择 32 MiB 以内的本机图片", null) }
+                main.post { if (!closed) result.error("image", "图片无法读取，请选择 32 MiB 以内的本机图片", null) }
             }
         }
     }
 
     fun close() {
+        if (closed) return
+        closed = true
+        ReminderGuardService.removeObserver(guardObserver)
         device.setMethodCallHandler(null)
         desktop.setMethodCallHandler(null)
         SyncCoordinator.owner.compareAndSet(owner, null)
-        if (activity != null) executor.execute { BackupImports.close(owner) }
+        if (activity != null) {
+            try {
+                executor.execute { BackupImports.close(owner) }
+            } catch (_: Exception) {
+            }
+        }
         executor.shutdown()
         exportBytes?.fill(0)
     }

@@ -278,7 +278,13 @@ class _MobileWorkspaceState extends State<MobileWorkspace>
                     ),
                   ),
                 ),
-                if (!app.desktop.allowed || !app.desktop.exact)
+                if (app.notificationsEnabled &&
+                    (!app.desktop.notificationsAllowed ||
+                        (app.desktop.alarmNeeded
+                            ? (!app.desktop.alarmChannelAllowed ||
+                                  !app.desktop.alarmChannelHighPriority)
+                            : !app.desktop.allowed) ||
+                        !app.desktop.exact))
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     child: Row(
@@ -291,15 +297,29 @@ class _MobileWorkspaceState extends State<MobileWorkspace>
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            !app.desktop.allowed
+                            !app.desktop.notificationsAllowed
                                 ? '通知未开启，提醒可能无法送达'
+                                : app.desktop.alarmNeeded &&
+                                      (!app.desktop.alarmChannelAllowed ||
+                                          !app.desktop.alarmChannelHighPriority)
+                                ? '闹铃通知渠道已关闭或非高优先级，请检查设置'
+                                : !app.desktop.alarmNeeded &&
+                                      !app.desktop.allowed
+                                ? '普通提醒渠道已关闭，提醒可能无法送达'
                                 : '允许准时提醒，避免系统延后',
                             style: TextStyle(fontSize: 12, color: c.muted),
                           ),
                         ),
                         TextButton(
                           onPressed: () => action(
-                            !app.desktop.allowed
+                            !app.desktop.notificationsAllowed
+                                ? app.desktop.openNotificationSettings
+                                : app.desktop.alarmNeeded &&
+                                      (!app.desktop.alarmChannelAllowed ||
+                                          !app.desktop.alarmChannelHighPriority)
+                                ? app.desktop.alarmChannelSettings
+                                : !app.desktop.alarmNeeded &&
+                                      !app.desktop.allowed
                                 ? app.desktop.openNotificationSettings
                                 : app.desktop.exactSettings,
                           ),
