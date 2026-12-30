@@ -21,6 +21,25 @@ import java.util.UUID
 object Reminders {
     private const val CHANNEL = "xingji_reminders"
     private const val SCREEN_ON_CHANNEL = "xingji_screen_on_reminders"
+    private const val OVERDUE_WINDOW_MS = 5 * 60 * 1000L
+    private const val MAX_INDIVIDUAL_OVERDUE = 2
+
+    data class RestorePlan(
+        val singles: List<JSONObject>,
+        val summaryIds: List<String>,
+    )
+
+    internal fun planRestoreOverdue(overdue: List<JSONObject>, now: Long): RestorePlan {
+        if (overdue.isEmpty()) return RestorePlan(emptyList(), emptyList())
+        val sorted = overdue.sortedBy { it.optLong("at") }
+        val fresh = sorted.size <= MAX_INDIVIDUAL_OVERDUE &&
+            sorted.all { now - it.optLong("at") < OVERDUE_WINDOW_MS }
+        return if (fresh) {
+            RestorePlan(sorted, emptyList())
+        } else {
+            RestorePlan(emptyList(), sorted.map { it.getString("id") })
+        }
+    }
     private fun prefs(c: Context) = c.getSharedPreferences("xingji_schedules", Context.MODE_PRIVATE)
     private fun manager(c: Context) = c.getSystemService(NotificationManager::class.java)
     private fun alarms(c: Context) = c.getSystemService(AlarmManager::class.java)
@@ -69,6 +88,8 @@ object Reminders {
             "clockReminder" to SystemClockReminders.latest(c),
             "batteryOptimized" to !c.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(c.packageName),
             "manufacturer" to Build.MANUFACTURER,
+            "lastRestoreAt" to prefs(c).getLong("lastRestoreAt", 0L),
+            "lastRestoreAction" to (prefs(c).getString("lastRestoreAction", "") ?: ""),
             "delivered" to read(c, "delivered").keys().asSequence().toList(),
             "alarmVolume" to c.getSystemService(AudioManager::class.java).getStreamVolume(AudioManager.STREAM_ALARM))
     }
@@ -333,14 +354,47 @@ object Reminders {
         ReminderDiagnostics.record(c, "snooze_scheduled", id, item.getLong("at"))
         schedule(c, item)
     }
-    @Synchronized fun restore(c: Context) {
+    @Synchronized fun restore(c: Context, action: String = "") {
         createChannel(c)
+        val now = System.currentTimeMillis()
         val items = read(c, "items")
+        val delivered = read(c, "delivered")
+        val overdue = mutableListOf<JSONObject>()
         for (id in items.keys()) {
             val item = items.getJSONObject(id)
-            if (item.optLong("at") > System.currentTimeMillis()) schedule(c, item)
-            else if (!read(c, "delivered").has(id) && id != ReminderDiagnostics.TIMED_TEST) show(c, JSONObject(item.toString()).put("alarm", false))
+            if (item.optLong("at") > now) {
+                schedule(c, item)
+            } else if (!delivered.has(id) && id != ReminderDiagnostics.TIMED_TEST) {
+                overdue.add(item)
+            }
         }
+        val plan = planRestoreOverdue(overdue, now)
+        for (item in plan.singles) {
+            show(c, JSONObject(item.toString()).put("alarm", false).put("systemClock", false))
+        }
+        if (plan.summaryIds.isNotEmpty()) {
+            val summary = JSONObject()
+                .put("id", "overdue")
+                .put("title", "星记 · 逾期提醒")
+                .put("body", "有 ${plan.summaryIds.size} 项备忘录需要处理，打开星记查看。")
+                .put("uri", "xingji://open")
+                .put("alarm", false)
+                .put("systemClock", false)
+                .put("actions", false)
+            val pre = read(c, "delivered")
+            pre.remove("overdue")
+            store(c, "delivered", pre)
+            show(c, summary)
+            if (read(c, "delivered").has("overdue")) {
+                for (id in plan.summaryIds) markDelivered(c, id)
+                ReminderDiagnostics.record(c, "restore_overdue_summary", detail = "count=${plan.summaryIds.size}")
+            }
+        }
+        val shortAction = action.substringAfterLast('.')
+        prefs(c).edit()
+            .putLong("lastRestoreAt", now)
+            .putString("lastRestoreAction", shortAction)
+            .commit()
         SyncJobService.configure(c, c.getSharedPreferences("xingji_device", Context.MODE_PRIVATE).getBoolean("background", false))
     }
 }
@@ -356,7 +410,8 @@ class ReminderReceiver : BroadcastReceiver() {
 
 class RestoreReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        ReminderDiagnostics.record(context, "restore_received", detail = intent.action.orEmpty())
-        try { Reminders.restore(context) } catch (e: Exception) { ReminderDiagnostics.record(context, "restore_failed", error = e) }
+        val action = intent.action.orEmpty()
+        ReminderDiagnostics.record(context, "restore_received", detail = action)
+        try { Reminders.restore(context, action) } catch (e: Exception) { ReminderDiagnostics.record(context, "restore_failed", error = e) }
     }
 }

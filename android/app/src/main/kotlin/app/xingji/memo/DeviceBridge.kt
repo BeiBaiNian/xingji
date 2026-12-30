@@ -218,6 +218,12 @@ class DeviceBridge(
                             Uri.parse("package:${context.packageName}")))
                         result.success(null)
                     }
+                    "batteryOptimizationSettings" -> {
+                        result.success(OemBackgroundSettings.openBatteryOptimizationSettings(context, activity))
+                    }
+                    "oemAutostartSettings" -> {
+                        result.success(OemBackgroundSettings.openOemAutostartSettings(context, activity))
+                    }
                     "exactSettings" -> {
                         if (Build.VERSION.SDK_INT >= 31) activity?.startActivity(Intent(
                             Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")))

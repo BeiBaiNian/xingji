@@ -503,4 +503,93 @@ void main() {
     await tester.pumpAndSettle();
     await finish(tester);
   });
+
+  testWidgets('后台守护体检卡片展示厂商引导、电池优化一键修复，并在回到前台自动刷新', (tester) async {
+    var batteryOptimized = true;
+    var exact = false;
+    var batteryCalls = 0;
+    var oemCalls = 0;
+    var stateCalls = 0;
+    final restoreMs = DateTime(2026, 12, 30, 8, 15).millisecondsSinceEpoch;
+    final nextMs = DateTime(2026, 12, 30, 18, 0).millisecondsSinceEpoch;
+    messenger.setMockMethodCallHandler(DesktopService.channel, (call) async {
+      switch (call.method) {
+        case 'batteryOptimizationSettings':
+          batteryCalls++;
+          return 'request_ignore';
+        case 'oemAutostartSettings':
+          oemCalls++;
+          return 'miui_autostart';
+        case 'notificationState':
+          stateCalls++;
+          return {
+            'allowed': true,
+            'notificationsAllowed': true,
+            'screenOnAllowed': true,
+            'exact': exact,
+            'batteryOptimized': batteryOptimized,
+            'manufacturer': 'Xiaomi',
+            'scheduled': 3,
+            'nextAt': nextMs,
+            'lastRestoreAt': restoreMs,
+            'lastRestoreAction': 'BOOT_COMPLETED',
+            'delivered': <String>[],
+          };
+        default:
+          return null;
+      }
+    });
+    await app.desktop.refreshState();
+    await mount(tester, width: 320);
+    await tester.tap(find.byKey(const Key('mobile-settings')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('数据库与同步'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('系统提醒'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('mobile-background-guard-card')), findsOneWidget);
+    expect(find.textContaining('后台守护未就绪'), findsOneWidget);
+    expect(find.textContaining('最近开机恢复'), findsOneWidget);
+    expect(find.text('小米 / 红米（澎湃 OS / MIUI） 后台保护'), findsOneWidget);
+
+    await tester.scrollUntilVisible(find.byKey(const Key('guard-fix-battery')), 200);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('guard-fix-battery')));
+    await tester.pumpAndSettle();
+    expect(batteryCalls, 1);
+
+    await tester.scrollUntilVisible(find.byKey(const Key('guard-open-oem')), 200);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('guard-open-oem')));
+    await tester.pumpAndSettle();
+    expect(oemCalls, 1);
+
+    // Simulate user returning from Android system settings after granting permissions.
+    final beforeResume = stateCalls;
+    exact = true;
+    batteryOptimized = false;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(stateCalls, greaterThan(beforeResume));
+    expect(find.text('后台提醒守护就绪 · 3 项待提醒'), findsOneWidget);
+    expect(find.byKey(const Key('guard-fix-battery')), findsNothing);
+    expect(find.byKey(const Key('guard-fix-exact')), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await finish(tester);
+  });
+
+  test('oemGuideFor 正确识别主流国产与三星厂商，未知设备安全回退通用提示', () {
+    expect(DesktopService.oemGuideFor('Xiaomi').vendorKey, 'xiaomi');
+    expect(DesktopService.oemGuideFor('Redmi').vendorKey, 'xiaomi');
+    expect(DesktopService.oemGuideFor('HUAWEI').vendorKey, 'huawei');
+    expect(DesktopService.oemGuideFor('HONOR').vendorKey, 'honor');
+    expect(DesktopService.oemGuideFor('OnePlus').vendorKey, 'oppo');
+    expect(DesktopService.oemGuideFor('iQOO').vendorKey, 'vivo');
+    expect(DesktopService.oemGuideFor('samsung').vendorKey, 'samsung');
+    expect(DesktopService.oemGuideFor('Google').vendorKey, 'generic');
+    expect(DesktopService.oemGuideFor('').vendorKey, 'generic');
+  });
 }

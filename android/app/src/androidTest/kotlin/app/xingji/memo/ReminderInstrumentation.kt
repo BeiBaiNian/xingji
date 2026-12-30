@@ -301,6 +301,33 @@ class ReminderInstrumentation : Instrumentation() {
                     }
                 }
             } finally { removeMonitor(monitor) }
+            test("restore_overdue_backlog_summarizes_into_one_notification_and_records_receipt") {
+                val now = System.currentTimeMillis()
+                val fresh = listOf(
+                    JSONObject().put("id", "f1").put("at", now - 60000),
+                    JSONObject().put("id", "f2").put("at", now - 30000),
+                )
+                val freshPlan = Reminders.planRestoreOverdue(fresh, now)
+                check(freshPlan.singles.size == 2 && freshPlan.summaryIds.isEmpty())
+                val stale = listOf(JSONObject().put("id", "s1").put("at", now - 6 * 60 * 1000))
+                val stalePlan = Reminders.planRestoreOverdue(stale, now)
+                check(stalePlan.singles.isEmpty() && stalePlan.summaryIds == listOf("s1"))
+                val many = listOf(
+                    JSONObject().put("id", "m1").put("at", now - 10000),
+                    JSONObject().put("id", "m2").put("at", now - 20000),
+                    JSONObject().put("id", "m3").put("at", now - 30000),
+                )
+                val manyPlan = Reminders.planRestoreOverdue(many, now)
+                check(manyPlan.singles.isEmpty() && manyPlan.summaryIds == listOf("m3", "m2", "m1"))
+                check(OemBackgroundSettings.vendorKey("Redmi") == "xiaomi")
+                check(OemBackgroundSettings.vendorKey("Google") == "generic")
+                onMain {
+                    Reminders.restore(c, Intent.ACTION_BOOT_COMPLETED)
+                    val state = Reminders.state(c)
+                    check((state["lastRestoreAt"] as Long) > 0L)
+                    check(state["lastRestoreAction"] == "BOOT_COMPLETED")
+                }
+            }
             test("diagnostics_export_only_latest_ten_events_and_keep_private_summary") {
                 repeat(205) { ReminderDiagnostics.record(c, "fixture_event", "non-business-fixture", detail = "$it") }
                 val report = JSONObject(ReminderDiagnostics.export(c))

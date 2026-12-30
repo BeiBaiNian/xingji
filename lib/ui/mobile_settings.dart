@@ -7,6 +7,7 @@ import '../core/app_controller.dart';
 import '../core/sync_engine.dart';
 import '../platform/desktop_service.dart';
 import 'dialogs.dart';
+import 'mobile_background_guard_panel.dart';
 import 'system_clock_test_panel.dart';
 import 'theme.dart';
 
@@ -17,14 +18,23 @@ class MobileSettings extends StatefulWidget {
   State<MobileSettings> createState() => _MobileSettingsState();
 }
 
-class _MobileSettingsState extends State<MobileSettings> {
+class _MobileSettingsState extends State<MobileSettings>
+    with WidgetsBindingObserver {
   AppController get app => widget.app;
   bool busy = false;
   Timer? _testRefresh;
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _watchTest();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(app.desktop.refreshState());
+    }
   }
 
   void _watchTest() {
@@ -42,6 +52,7 @@ class _MobileSettingsState extends State<MobileSettings> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _testRefresh?.cancel();
     super.dispose();
   }
@@ -253,6 +264,11 @@ class _MobileSettingsState extends State<MobileSettings> {
                 ],
               ], expanded: true),
               section('系统提醒', Icons.notifications_outlined, [
+                MobileBackgroundGuardPanel(
+                  app: app,
+                  busy: busy,
+                  action: action,
+                ),
                 const Align(
                   alignment: Alignment.centerLeft,
                   child: Text('备忘录到期提醒'),
@@ -394,11 +410,6 @@ class _MobileSettingsState extends State<MobileSettings> {
                 ),
                 text('已同步并登记的提醒可离线工作。手机关机、强行停止、关闭通知或厂商省电策略可能影响送达；重新打开会检查并补排。'),
                 text('计划数来自星记保存的日期排程；到点才创建系统倒计时。“请求已发送”不代表已经响铃，实际声音以手机时钟为准。'),
-                text(
-                  '小米/红米/澎湃系统：还需在星记的应用设置中手动核对自启动、后台弹出界面和省电限制。厂商权限不能可靠读取，请授权后用 30 秒事项测试验证。',
-                ),
-                if (app.desktop.batteryOptimized)
-                  text('系统仍对星记启用电池优化；长时间锁屏测试时请记录该设置。'),
                 Wrap(
                   spacing: 8,
                   children: [

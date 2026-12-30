@@ -32,6 +32,9 @@ class DesktopService {
   bool alarmChannelHighPriority = true;
   bool batteryOptimized = false;
   String manufacturer = '';
+  int scheduledCount = 0;
+  DateTime? lastRestoreAt;
+  String lastRestoreAction = '';
   int registrationFailures = 0;
   int inexactSchedules = 0;
   DateTime? nextReminderAt;
@@ -189,6 +192,12 @@ class DesktopService {
     inexactSchedules = result['inexactSchedules'] as int? ?? 0;
     manufacturer = result['manufacturer'] as String? ?? '';
     batteryOptimized = result['batteryOptimized'] == true;
+    scheduledCount = (result['scheduled'] as num?)?.toInt() ?? 0;
+    final restoreAt = (result['lastRestoreAt'] as num?)?.toInt() ?? 0;
+    lastRestoreAt = restoreAt > 0
+        ? DateTime.fromMillisecondsSinceEpoch(restoreAt)
+        : null;
+    lastRestoreAction = result['lastRestoreAction'] as String? ?? '';
     final at = result['nextAt'] as int? ?? 0;
     nextReminderAt = at > 0 ? DateTime.fromMillisecondsSinceEpoch(at) : null;
     timedTest = Map<String, dynamic>.from(result['timedTest'] as Map? ?? {});
@@ -634,4 +643,72 @@ class DesktopService {
   Future<void> alarmChannelSettings() =>
       channel.invokeMethod('alarmChannelSettings');
   Future<void> appSettings() => channel.invokeMethod('appSettings');
+  Future<void> batteryOptimizationSettings() async {
+    await channel.invokeMethod('batteryOptimizationSettings');
+    await refreshState();
+  }
+
+  Future<void> oemAutostartSettings() async {
+    await channel.invokeMethod('oemAutostartSettings');
+    await refreshState();
+  }
+
+  static ({
+    String vendorKey,
+    String displayName,
+    String buttonLabel,
+    String tip,
+  })
+  oemGuideFor(String manufacturer) {
+    final m = manufacturer.trim().toLowerCase();
+    if (m.contains('xiaomi') ||
+        m.contains('redmi') ||
+        m.contains('poco') ||
+        m.contains('blackshark')) {
+      return (
+        vendorKey: 'xiaomi',
+        displayName: '小米 / 红米（澎湃 OS / MIUI）',
+        buttonLabel: '打开自启动设置',
+        tip: '请开启「自启动」并将省电策略设为「无限制」；若开启闹铃提醒，另在「其他权限」允许「后台弹出界面」。',
+      );
+    }
+    if (m.contains('huawei') || m.contains('honor')) {
+      return (
+        vendorKey: m.contains('honor') ? 'honor' : 'huawei',
+        displayName: '华为 / 荣耀',
+        buttonLabel: '打开应用启动管理',
+        tip: '请在「应用启动管理」中关闭自动管理，手动开启「允许自启动」与「允许后台活动」。',
+      );
+    }
+    if (m.contains('oppo') || m.contains('oneplus') || m.contains('realme')) {
+      return (
+        vendorKey: 'oppo',
+        displayName: 'OPPO / 一加 / 真我',
+        buttonLabel: '打开自启动与耗电设置',
+        tip: '请开启「允许自启动」与「允许完全后台行为」，并将电池策略设为「不优化」。',
+      );
+    }
+    if (m.contains('vivo') || m.contains('iqoo')) {
+      return (
+        vendorKey: 'vivo',
+        displayName: 'vivo / iQOO',
+        buttonLabel: '打开后台高耗电设置',
+        tip: '请在「电池 → 后台耗电管理」允许星记后台高耗电，并在权限管理中开启「自启动」。',
+      );
+    }
+    if (m.contains('samsung')) {
+      return (
+        vendorKey: 'samsung',
+        displayName: '三星（One UI）',
+        buttonLabel: '打开电池后台设置',
+        tip: '请在「电池」中将星记设为「不受限制」，并确保未加入「休眠 / 深度休眠应用」列表。',
+      );
+    }
+    return (
+      vendorKey: 'generic',
+      displayName: '当前 Android 设备',
+      buttonLabel: '打开应用后台设置',
+      tip: '请在系统应用信息中允许后台运行、关闭电池优化，并避免在系统设置中「强行停止」星记。',
+    );
+  }
 }
